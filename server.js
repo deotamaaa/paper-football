@@ -405,6 +405,7 @@ function startKickoffSequence(team) {
   state.kickoffPasser = idx;
   state.kickoffPasserSlot = slot;
   state.kickoffSeq = { team, passer: idx, stage: 'pass' };
+  sendSound('whistle');
   message(`${teams[team].name} kickoff — Player ${idx + 1} must pass to a teammate`);
 }
 
@@ -462,6 +463,7 @@ function startMatch() {
   b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
   state.isKickoff = true;
   enterKickoffPhase(t);
+  sendSound('start');
   message(teams[t].name + ' won the coin flip — kickoff setup: position around the centre circle');
 }
 
@@ -501,6 +503,7 @@ function beginFreeMatch() {
   b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
   state.isKickoff = true;
   beginTurn(t);
+  sendSound('start');
   message('Free match (test) — timers off, one phone drives both teams');
 }
 
@@ -510,6 +513,7 @@ function finishMatch() {
   if (a > b) message(n0 + ' wins ' + a + '-' + b + '!', 3600000);
   else if (b > a) message(n1 + ' wins ' + b + '-' + a + '!', 3600000);
   else message('Draw ' + a + '-' + b + '!', 3600000);
+  sendSound('gameover');
   state.phase = 'gameover';
 }
 
@@ -541,6 +545,7 @@ function scoreGoal(teamId) {
   state.phase = 'goal';
   state.goalTimer = 2.0;
   state.ball.vx = 0; state.ball.vy = 0; state.ball.spin = 0; state.ball.vh = 0;
+  sendSound('goal', { team: teamId });
   message(teams[teamId].name + ' scores!');
 }
 
@@ -565,6 +570,7 @@ function doKick(team, idx, dx, dy, power, lob = false) {
   b.spin = 0;
   b.h = 0;
   b.vh = lob ? effPower * LOB_VY : 0;
+  sendSound('kick', { power: Math.round(effPower * 100) / 100, lob });
   state.kicked = true;
   clearMoveAimState();
   state.restTimer = 0;
@@ -593,6 +599,7 @@ function doKickFree(team, idx, dx, dy, power, lob = false) {
   b.spin = 0;
   b.h = 0;
   b.vh = lob ? effPower * LOB_VY : 0;
+  sendSound('kick', { power: Math.round(effPower * 100) / 100, lob });
 }
 
 // ---------------- physics ----------------
@@ -638,6 +645,7 @@ function stepBall(dt, free = false) {
         b.y = p.y + ny * minD;
         const vn = b.vx * nx + b.vy * ny;
         if (vn < 0) {
+          playerBounceSound(-vn);
           b.vx -= (1 + PLAYER_BOUNCE) * vn * nx;
           b.vy -= (1 + PLAYER_BOUNCE) * vn * ny;
           const tx = -ny, ty = nx;
@@ -651,13 +659,15 @@ function stepBall(dt, free = false) {
   const mTop = H / 2 - GOAL_HALF, mBot = H / 2 + GOAL_HALF;
   if (b.x < BALL_R) {
     if (!free && b.y > mTop + BALL_R && b.y < mBot - BALL_R) { scoreGoal(1); return; }
+    wallBounceSound(Math.abs(b.vx));
     b.x = BALL_R; b.vx = -b.vx * WALL_BOUNCE; b.spin += b.vy * 0.02;
   } else if (b.x > W - BALL_R) {
     if (!free && b.y > mTop + BALL_R && b.y < mBot - BALL_R) { scoreGoal(0); return; }
+    wallBounceSound(Math.abs(b.vx));
     b.x = W - BALL_R; b.vx = -b.vx * WALL_BOUNCE; b.spin += b.vy * 0.02;
   }
-  if (b.y < BALL_R) { b.y = BALL_R; b.vy = -b.vy * WALL_BOUNCE; b.spin += b.vx * 0.02; }
-  else if (b.y > H - BALL_R) { b.y = H - BALL_R; b.vy = -b.vy * WALL_BOUNCE; b.spin += b.vx * 0.02; }
+  if (b.y < BALL_R) { wallBounceSound(Math.abs(b.vy)); b.y = BALL_R; b.vy = -b.vy * WALL_BOUNCE; b.spin += b.vx * 0.02; }
+  else if (b.y > H - BALL_R) { wallBounceSound(Math.abs(b.vy)); b.y = H - BALL_R; b.vy = -b.vy * WALL_BOUNCE; b.spin += b.vx * 0.02; }
 
   const speed = Math.hypot(b.vx, b.vy);
   if ((b.h || 0) > 0.01) {
@@ -785,6 +795,7 @@ function resolveMoveTackle(moverTeam, moverIdx) {
   loser.y = clamp(ny, PLAYER_R, H - PLAYER_R);
   const winnerTeam = moverWins ? moverTeam : oppTeam;
   const winnerIdx = moverWins ? moverIdx : oppIdx;
+  sendSound('tackle', { moverWon: moverWins });
   message(`${teams[winnerTeam].name} P${winnerIdx + 1} wins the duel! ${teams[loserTeam].name} P${loserIdx + 1} knocked back`, 2600);
   return victimFrom;
 }
@@ -1065,9 +1076,9 @@ function handleRemote(team, slot, msg) {
       break;
     }
     case 'ready': {
-      if (state.phase === 'setup') { state.ready[team] = true; message(teams[team].name + ' ready'); }
-      else if (state.phase === 'halftime') { state.halftimeReady[team] = true; message(teams[team].name + ' ready for next half'); }
-      else if (state.phase === 'kickoff') { state.kickoffReady[team] = true; message(teams[team].name + ' ready for kickoff'); }
+      if (state.phase === 'setup') { state.ready[team] = true; sendSound('ready'); message(teams[team].name + ' ready'); }
+      else if (state.phase === 'halftime') { state.halftimeReady[team] = true; sendSound('ready'); message(teams[team].name + ' ready for next half'); }
+      else if (state.phase === 'kickoff') { state.kickoffReady[team] = true; sendSound('ready'); message(teams[team].name + ' ready for kickoff'); }
       break;
     }
     case 'setTeamColor': {
@@ -1225,6 +1236,24 @@ function remoteStatus(team, slot) {
 
 // ---------------- net ----------------
 function send(ws, obj) { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+let lastWallSoundAt = 0, lastBounceSoundAt = 0;
+function sendSound(name, data = {}) {
+  const m = { type: 'sound', name, ...data };
+  for (const s of sockets) if (s.role === 'board') send(s, m);
+}
+function wallBounceSound(speed) {
+  const now = Date.now();
+  if (now - lastWallSoundAt < 90 || speed < 70) return;
+  lastWallSoundAt = now;
+  sendSound('wall', { speed: Math.round(speed) });
+}
+function playerBounceSound(speed) {
+  const now = Date.now();
+  if (now - lastBounceSoundAt < 120 || speed < 60) return;
+  lastBounceSoundAt = now;
+  sendSound('bounce', { speed: Math.round(speed) });
+}
 
 function serveStatic(req, res) {
   let url = (req.url || '/').split('?')[0];

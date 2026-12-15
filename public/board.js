@@ -29,6 +29,7 @@ const btnMatch = document.getElementById('btnMatch');
 const matchMenu = document.getElementById('matchMenu');
 const btnJoinToggle = document.getElementById('btnJoinToggle');
 const btnShare = document.getElementById('btnShare');
+const btnSound = document.getElementById('btnSound');
 const btnSaveSettings = document.getElementById('btnSaveSettings');
 const settingsPanel = document.getElementById('settingsPanel');
 const rosterEls = [document.getElementById('roster0'), document.getElementById('roster1')];
@@ -101,7 +102,10 @@ function connect() {
       latest = m;
       window.pfLatest = m;
       updateHud(m);
+      updateSlideSound(m);
       window.dispatchEvent(new CustomEvent('pf:state', { detail: m }));
+    } else if (m.type === 'sound') {
+      playSound(m);
     } else if (m.type === 'camRotate') {
       window.dispatchEvent(new CustomEvent('pf:camrotate', { detail: { dx: m.dx, dy: m.dy } }));
     }
@@ -109,6 +113,150 @@ function connect() {
   ws.onclose = () => { elTurn.textContent = 'disconnected — reconnecting…'; setTimeout(connect, 1500); };
 }
 connect();
+
+// ---------------- game sounds (WebAudio synth, board speakers) ----------------
+let audioCtx = null, masterGain = null, noiseBuf = null, slideGainNode = null;
+let soundOn = localStorage.getItem('pf.sound') !== 'off';
+let lastAudioState = null, lastAudioAt = 0, lastTickSec = -1;
+
+function ensureAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = soundOn ? 0.55 : 0;
+    masterGain.connect(audioCtx.destination);
+    const len = audioCtx.sampleRate;
+    noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuf; src.loop = true;
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.8;
+    slideGainNode = audioCtx.createGain();
+    slideGainNode.gain.value = 0;
+    src.connect(bp); bp.connect(slideGainNode); slideGainNode.connect(masterGain);
+    src.start();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+window.addEventListener('pointerdown', ensureAudio, { passive: true });
+window.addEventListener('keydown', ensureAudio);
+
+function tone(freq, dur, o = {}) {
+  if (!audioCtx) return;
+  const { type = 'sine', vol = 0.2, to = null, delay = 0 } = o;
+  const t0 = audioCtx.currentTime + delay;
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t0 + dur);
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(vol, t0 + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  osc.connect(g); g.connect(masterGain);
+  osc.start(t0); osc.stop(t0 + dur + 0.05);
+}
+function noiseHit(dur, vol, freq, type = 'bandpass', delay = 0, toFreq = null) {
+  if (!audioCtx) return;
+  const t0 = audioCtx.currentTime + delay;
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf;
+  const f = audioCtx.createBiquadFilter();
+  f.type = type; f.frequency.setValueAtTime(freq, t0);
+  if (toFreq) f.frequency.exponentialRampToValueAtTime(toFreq, t0 + dur);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(vol, t0 + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  src.connect(f); f.connect(g); g.connect(masterGain);
+  src.start(t0); src.stop(t0 + dur + 0.05);
+}
+function playSound(m) {
+  if (!audioCtx || !soundOn) return;
+  switch (m.name) {
+    case 'kick': {
+      const p = (typeof m.power === 'number') ? m.power : 0.5;
+      if (m.lob) {
+        noiseHit(0.28, 0.25 + p * 0.3, 500, 'bandpass', 0, 1900);
+        tone(300 + p * 200, 0.22, { vol: 0.12 + p * 0.15, to: 520 });
+      } else if (p < 0.5) {
+        noiseHit(0.07, 0.25, 900); tone(240, 0.07, { vol: 0.12 });
+      } else if (p < 0.85) {
+        noiseHit(0.1, 0.45, 1300); tone(150, 0.12, { vol: 0.25, to: 70 });
+      } else {
+        noiseHit(0.13, 0.65, 1800); tone(110, 0.2, { vol: 0.45, to: 45 });
+        noiseHit(0.2, 0.2, 500, 'lowpass', 0.03);
+      }
+      break;
+    }
+    case 'goal':
+      [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.22, { type: 'triangle', vol: 0.22, delay: i * 0.09 }));
+      noiseHit(0.6, 0.18, 1400, 'bandpass', 0, 900);
+      break;
+    case 'start':
+      [392, 523, 659].forEach((f, i) => tone(f, 0.16, { type: 'triangle', vol: 0.18, delay: i * 0.08 }));
+      break;
+    case 'whistle':
+      tone(2200, 0.16, { type: 'square', vol: 0.08 });
+      tone(2200, 0.22, { type: 'square', vol: 0.08, delay: 0.2 });
+      break;
+    case 'wall': {
+      const v = Math.min(0.5, (m.speed || 200) / 900 * 0.5);
+      tone(170, 0.07, { vol: v, to: 80 });
+      noiseHit(0.05, v * 0.7, 700, 'lowpass');
+      break;
+    }
+    case 'bounce': {
+      const v = Math.min(0.35, (m.speed || 150) / 900 * 0.4);
+      tone(130, 0.08, { vol: v, to: 70 });
+      break;
+    }
+    case 'tackle':
+      if (m.moverWon) { noiseHit(0.09, 0.4, 2400, 'highpass'); tone(620, 0.16, { vol: 0.2, to: 180 }); }
+      else { tone(180, 0.18, { vol: 0.3, to: 75 }); noiseHit(0.12, 0.25, 500, 'lowpass'); }
+      break;
+    case 'ready':
+      tone(880, 0.09, { vol: 0.12 }); tone(1175, 0.1, { vol: 0.1, delay: 0.07 });
+      break;
+    case 'gameover':
+      [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, 0.24, { type: 'triangle', vol: 0.18, delay: i * 0.13 }));
+      break;
+  }
+}
+function updateSlideSound(s) {
+  if (!audioCtx || !slideGainNode) return;
+  const now = performance.now();
+  if (lastAudioState && s.players && lastAudioState.players) {
+    const dt = Math.max(1, now - lastAudioAt) / 1000;
+    let maxV = 0;
+    for (let t = 0; t < 2; t++) {
+      for (let i = 0; i < s.players[t].length; i++) {
+        const c = s.players[t][i], pv = lastAudioState.players[t] && lastAudioState.players[t][i];
+        if (pv) maxV = Math.max(maxV, Math.hypot(c.x - pv.x, c.y - pv.y) / dt);
+      }
+    }
+    const target = soundOn ? Math.min(1, Math.max(0, (maxV - 25) / 350)) * 0.14 : 0;
+    slideGainNode.gain.setTargetAtTime(target, audioCtx.currentTime, 0.09);
+  }
+  lastAudioState = s; lastAudioAt = now;
+  if (s.phase === 'turn' && s.turnMs > 0) {
+    const sec = Math.ceil(s.turnMs / 1000);
+    if (sec <= 5 && sec >= 1 && sec !== lastTickSec) { lastTickSec = sec; if (soundOn) tone(1200, 0.05, { vol: 0.08 }); }
+  } else lastTickSec = -1;
+}
+function updateSoundBtn() { if (btnSound) btnSound.textContent = soundOn ? 'Sound: On' : 'Sound: Off'; }
+updateSoundBtn();
+if (btnSound) btnSound.addEventListener('click', () => {
+  soundOn = !soundOn;
+  localStorage.setItem('pf.sound', soundOn ? 'on' : 'off');
+  ensureAudio();
+  if (masterGain) masterGain.gain.value = soundOn ? 0.55 : 0;
+  updateSoundBtn();
+});
 
 // ---------------- 2D / 3D view toggle ----------------
 const btnView = document.getElementById('btnView');
