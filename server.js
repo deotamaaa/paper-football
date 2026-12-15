@@ -51,6 +51,7 @@ const settings = {
   halfDuration: 90,   // seconds per half
   halves: 2,          // number of halves
   halftimeTime: 60,   // seconds to reposition between halves
+  kickoffTime: 20,    // seconds to position around the centre circle at kickoff
   pauseTime: 30,      // seconds per timeout/pause
   pauses: 2,          // timeouts per team per match
   winScore: 3,        // goals needed to win the match
@@ -83,7 +84,10 @@ const ROOM_CODE = (() => {
   return s;
 })();
 const IP = localIP();
-const ROOM_URL = `http://${IP}:${PORT}/remote?room=${ROOM_CODE}`;
+// PUBLIC_BASE_URL lets a tunnel/reverse-proxy URL be shared for watch + phone links, e.g. https://xyz.ngrok.app
+const BASE_URL = (process.env.PUBLIC_BASE_URL || `http://${IP}:${PORT}`).replace(/\/+$/, '');
+const BOARD_URL = BASE_URL + '/';
+const ROOM_URL = `${BASE_URL}/remote?room=${ROOM_CODE}`;
 
 // ---------------- teams & state ----------------
 const teams = [
@@ -93,12 +97,32 @@ const teams = [
 
 let state = newState();
 let remoteSlots = [[], []]; // per team: ws per controller slot (null once disconnected)
+const slotNames = [[null, null], [null, null]]; // per-user display names (persist across resets)
+let masterWs = null;        // the Room Master board socket (first board connected; auto-promotes on disconnect)
 let qrDataUrl = null;
 
 function maxPerTeam() { return settings.mode === '2v2' ? 2 : 1; }
 function teamRemoteCount(t) { return remoteSlots[t].filter(Boolean).length; }
 function allTeamsConnected() { return [0, 1].every(t => teamRemoteCount(t) >= maxPerTeam()); }
 function selOf(team, slot) { return state.selectedBySlot[team][slot === 1 ? 1 : 0]; }
+function firstConnectedSlot(team) {
+  for (let s = 0; s < maxPerTeam(); s++) if (remoteSlots[team][s]) return s;
+  return 0;
+}
+function advanceActiveSlot(team, current) {
+  const max = maxPerTeam();
+  if (max <= 1) return 0;
+  for (let k = 1; k <= max; k++) {
+    const s = (current + k) % max;
+    if (remoteSlots[team][s]) return s;
+  }
+  return current;
+}
+function usersSnapshot() {
+  return [0, 1].map(t => Array.from({ length: maxPerTeam() }, (_, slot) => ({
+    slot, name: slotNames[t][slot] || null, connected: !!remoteSlots[t][slot],
+  })));
+}
 
 function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
 
@@ -175,6 +199,7 @@ function newState() {
   const s = {
     phase: 'setup',            // setup | turn | simulate | goal | paused | halftime | gameover
     currentTeam: 0,
+    activeSlot: 0,             // 2v2: which teammate controller may move next (sequential turns)
     score: [0, 0],
     lastGoalTeam: 0,
     half: 1,
@@ -189,6 +214,10 @@ function newState() {
     pauseStart: 0,
     halftimeDeadline: 0,
     halftimeReady: [false, false],
+    kickoffTeam: 0,
+    kickoffReady: [false, false],
+    kickoffDeadline: 0,
+    kickoffStart: 0,
     freeMatch: false,
     joyBySlot: [[null, null], [null, null]],      // move joystick per team/slot
     aims: [[null, null], [null, null]],           // aim preview per team/slot {team,slot,player,dx,dy,power,lob}
@@ -291,6 +320,7 @@ function clearMoveAimState(team) {
 
 function beginTurn(team) {
   state.currentTeam = team;
+  state.activeSlot = firstConnectedSlot(team);
   const near = nearestPlayer(team);
   state.selectedBySlot[team] = [near, near];
   state.kicked = false;
@@ -308,7 +338,31 @@ function nextTurn() {
   beginTurn(1 - state.currentTeam);
 }
 
-function resetKickoff(team, resetFormation = true) {
+function enterKickoffPhase(team) {
+  state.kickoffTeam = team;
+  state.phase = 'kickoff';
+  state.isKickoff = true;
+  state.kickoffReady = [false, false];
+  state.kickoffStart = Date.now();
+  state.kickoffDeadline = (settings.timersEnabled && !state.freeMatch) ? Date.now() + settings.kickoffTime * 1000 : 0;
+  state.joyBySlot = [[null, null], [null, null]];
+  clearMoveAimState();
+  message(teams[team].name + ' kicks off — position around the centre circle');
+}
+
+function startKickoffKick() {
+  const team = state.kickoffTeam;
+  const idx = nearestPlayer(team);
+  if (settings.timersEnabled && !state.freeMatch && state.halfDeadline > 0 && state.kickoffStart) {
+    state.halfDeadline += Date.now() - state.kickoffStart; // kickoff setup doesn't eat half time
+  }
+  state.kickoffDeadline = 0;
+  state.kickoffReady = [false, false];
+  beginTurn(team); // selects the closest player to the ball for the kickoff team
+  message(teams[team].name + ' kicks off with Player ' + (idx + 1) + ' (closest to centre)');
+}
+
+function resetKickoff(team, resetFormation = true, toKickoff = true) {
   if (resetFormation && state.formation) {
     for (let t = 0; t < 2; t++) {
       for (let i = 0; i < 5; i++) {
@@ -320,6 +374,7 @@ function resetKickoff(team, resetFormation = true) {
   const b = state.ball;
   b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
   state.isKickoff = true;
+  if (toKickoff && !state.freeMatch) { enterKickoffPhase(team); return; }
   beginTurn(team);
   message(teams[team].name + ' kicks off');
 }
@@ -336,8 +391,8 @@ function startMatch() {
   const b = state.ball;
   b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
   state.isKickoff = true;
-  beginTurn(t);
-  message(teams[t].name + ' won the coin flip — kicks off');
+  enterKickoffPhase(t);
+  message(teams[t].name + ' won the coin flip — kickoff setup: position around the centre circle');
 }
 
 function beginFreeMatch() {
@@ -353,6 +408,8 @@ function beginFreeMatch() {
   state.pauseDeadline = 0;
   state.halftimeDeadline = 0;
   state.halftimeReady = [false, false];
+  state.kickoffReady = [false, false];
+  state.kickoffDeadline = 0;
   state.rerollsLeft = [REROLLS, REROLLS];
   state.pausesLeft = [settings.pauses, settings.pauses];
   state.ready = [true, true];
@@ -635,6 +692,13 @@ function update(dt) {
     if (settings.timersEnabled && !state.freeMatch && Date.now() >= state.pauseDeadline) { resumePlay(); message('Resuming'); }
     return;
   }
+  if (state.phase === 'kickoff') {
+    applySetupMovement(dt);
+    const bothReady = state.kickoffReady[0] && state.kickoffReady[1];
+    const timedOut = settings.timersEnabled && state.kickoffDeadline > 0 && Date.now() >= state.kickoffDeadline;
+    if (bothReady || timedOut) startKickoffKick();
+    return;
+  }
   if (state.phase === 'halftime') {
     applySetupMovement(dt);
     const bothReady = state.halftimeReady[0] && state.halftimeReady[1];
@@ -645,7 +709,7 @@ function update(dt) {
       // The halftime positioning becomes the formation for the rest of the match.
       state.formation = snapshotFormation();
       state.halfDeadline = settings.timersEnabled ? Date.now() + settings.halfDuration * 1000 : 0;
-      resetKickoff(kickoffTeamForHalf(state.half), false);
+      resetKickoff(kickoffTeamForHalf(state.half), false, false);
       message('Half ' + state.half + ' — ' + teams[state.currentTeam].name + ' kicks off');
     }
     return;
@@ -656,12 +720,20 @@ function update(dt) {
 function handleRemote(team, slot, msg) {
   const effSlot = slot === 1 ? 1 : 0;
   switch (msg.type) {
+    case 'userName': {
+      if (state.phase !== 'setup') break; // user names lock once the match starts
+      if (team < 0 || team > 1) break;
+      slotNames[team][effSlot] = String(msg.name || '').trim().slice(0, 14) || null;
+      break;
+    }
     case 'name': {
+      if (state.phase !== 'setup') break; // team names lock once the match starts
       const name = String(msg.name || '').trim().slice(0, 14);
       if (name) teams[team].name = name;
       break;
     }
     case 'playerName': {
+      if (state.phase !== 'setup') break;
       const n = clamp(Math.floor(msg.n) || 0, 0, 4);
       teams[team].players[n].name = String(msg.name || '').trim().slice(0, 10);
       break;
@@ -694,6 +766,7 @@ function handleRemote(team, slot, msg) {
       if (state.phase !== 'turn' || state.currentTeam !== actTeam) break;
       const idx = state.selectedBySlot[actTeam][effSlot];
       if (idx == null) break;
+      if (!state.freeMatch && effSlot !== state.activeSlot) { message('Wait for your teammate to move'); break; }
       if (state.movesUsed >= settings.maxMoves) { message('No moves left'); break; }
       if (state.movedPlayers.includes(idx)) {
         message(state.moveOwners[idx] != null && state.moveOwners[idx] !== effSlot
@@ -732,6 +805,7 @@ function handleRemote(team, slot, msg) {
             state.movesUsed++;
             if (!state.movedPlayers.includes(idx)) state.movedPlayers.push(idx);
             state.moveHistory.push({ team: actTeam, slot: effSlot, idx, fx: start.x, fy: start.y });
+            if (!state.freeMatch) state.activeSlot = advanceActiveSlot(actTeam, effSlot);
           } else {
             p.x = start.x; p.y = start.y;
             if (state.moveOwners[idx] === effSlot) state.moveOwners[idx] = null;
@@ -813,6 +887,7 @@ function handleRemote(team, slot, msg) {
             state.movesUsed--;
             state.movedPlayers = state.movedPlayers.filter(n => n !== h.idx);
             state.moveOwners[h.idx] = null;
+            if (!state.freeMatch) state.activeSlot = h.slot;
             message('Move undone');
             break;
           }
@@ -830,9 +905,11 @@ function handleRemote(team, slot, msg) {
     case 'ready': {
       if (state.phase === 'setup') { state.ready[team] = true; message(teams[team].name + ' ready'); }
       else if (state.phase === 'halftime') { state.halftimeReady[team] = true; message(teams[team].name + ' ready for next half'); }
+      else if (state.phase === 'kickoff') { state.kickoffReady[team] = true; message(teams[team].name + ' ready for kickoff'); }
       break;
     }
     case 'setTeamColor': {
+      if (state.phase !== 'setup') break; // colours lock once the match starts
       const t = (team === 0 || team === 1) ? team : clamp(Math.floor(msg.team) || 0, 0, 1);
       if (applyTeamColor(t, msg.color)) message(teams[t].name + ' color updated', 1200);
       break;
@@ -849,6 +926,7 @@ function handleRemote(team, slot, msg) {
       if (typeof s.halfDuration === 'number') settings.halfDuration = clamp(Math.round(s.halfDuration), 15, 600);
       if (typeof s.halves === 'number') settings.halves = clamp(Math.round(s.halves), 1, 10);
       if (typeof s.halftimeTime === 'number') settings.halftimeTime = clamp(Math.round(s.halftimeTime), 5, 300);
+      if (typeof s.kickoffTime === 'number') settings.kickoffTime = clamp(Math.round(s.kickoffTime), 5, 120);
       if (typeof s.pauseTime === 'number') settings.pauseTime = clamp(Math.round(s.pauseTime), 5, 120);
       if (typeof s.pauses === 'number') settings.pauses = clamp(Math.round(s.pauses), 0, 10);
       if (typeof s.winScore === 'number') settings.winScore = clamp(Math.round(s.winScore), 1, 99);
@@ -856,11 +934,13 @@ function handleRemote(team, slot, msg) {
       if (typeof s.statTotalMin === 'number') settings.statTotalMin = clamp(Math.round(s.statTotalMin), 80, 400);
       if (typeof s.statTotalMax === 'number') settings.statTotalMax = clamp(Math.round(s.statTotalMax), settings.statTotalMin, 400);
       if (typeof s.maxMoves === 'number') settings.maxMoves = clamp(Math.round(s.maxMoves), 1, 5);
-      if (Array.isArray(s.teamColors)) {
-        s.teamColors.slice(0, 2).forEach((c, i) => applyTeamColor(i, c));
+      if (state.phase === 'setup') {
+        if (Array.isArray(s.teamColors)) {
+          s.teamColors.slice(0, 2).forEach((c, i) => applyTeamColor(i, c));
+        }
+        if (typeof s.teamAColor === 'string') applyTeamColor(0, s.teamAColor);
+        if (typeof s.teamBColor === 'string') applyTeamColor(1, s.teamBColor);
       }
-      if (typeof s.teamAColor === 'string') applyTeamColor(0, s.teamAColor);
-      if (typeof s.teamBColor === 'string') applyTeamColor(1, s.teamBColor);
       if (s.mode === '1v1' || s.mode === '2v2') settings.mode = s.mode;
       message('Settings saved', 1500);
       break;
@@ -891,6 +971,10 @@ function boardState() {
     halftimeMs: state.phase === 'halftime' ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
     timersEnabled: settings.timersEnabled,
     halftimeReady: state.halftimeReady,
+    kickoffTeam: state.kickoffTeam,
+    kickoffReady: state.kickoffReady,
+    kickoffMs: (state.phase === 'kickoff' && state.kickoffDeadline > 0) ? Math.max(0, state.kickoffDeadline - Date.now()) : 0,
+    users: usersSnapshot(),
     waiting: state.phase === 'setup' && !allTeamsConnected(),
     isKickoff: state.isKickoff,
     ball: { x: state.ball.x, y: state.ball.y, angle: state.ball.angle, h: state.ball.h || 0 },
@@ -906,6 +990,7 @@ function boardState() {
     aims: state.aims,
     move: moveNow,
     connected: [teamRemoteCount(0) > 0, teamRemoteCount(1) > 0],
+    activeSlot: state.activeSlot,
     remoteCount: [teamRemoteCount(0), teamRemoteCount(1)],
     maxPerTeam: maxPerTeam(),
     mode: settings.mode,
@@ -929,6 +1014,9 @@ function remoteStatus(team, slot) {
     currentTeam: state.currentTeam,
     freeMatch: state.freeMatch,
     yourTurn: state.phase === 'turn' && (state.freeMatch || state.currentTeam === team),
+    activeSlot: state.activeSlot,
+    canMove: state.freeMatch || state.phase !== 'turn' || state.activeSlot === effSlot,
+    canRotateCam: state.freeMatch || (state.phase === 'turn' && state.currentTeam === team && (maxPerTeam() === 1 || state.activeSlot === effSlot)),
     half: state.half,
     pausedBy: state.pausedTeam,
     paused: state.phase === 'paused' && (state.freeMatch || state.pausedTeam === team),
@@ -943,6 +1031,11 @@ function remoteStatus(team, slot) {
     halftimeMs: state.phase === 'halftime' ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
     timersEnabled: settings.timersEnabled,
     halftimeReady: state.halftimeReady[team],
+    kickoffTeam: state.kickoffTeam,
+    kickoffReady: state.kickoffReady[team],
+    kickoffMs: (state.phase === 'kickoff' && state.kickoffDeadline > 0) ? Math.max(0, state.kickoffDeadline - Date.now()) : 0,
+    kickoffTotal: settings.kickoffTime * 1000,
+    userName: slotNames[team][effSlot] || null,
     waiting: state.phase === 'setup' && !allTeamsConnected(),
     slot: effSlot,
     maxPerTeam: maxPerTeam(),
@@ -976,7 +1069,7 @@ function serveStatic(req, res) {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return; }
     const ext = path.extname(p);
     const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[ext] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': mime });
+    res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-cache, no-store, must-revalidate' });
     res.end(data);
   });
 }
@@ -994,36 +1087,57 @@ wss.on('connection', (ws) => {
     if (msg.type === 'hello') {
       ws.role = msg.role;
       if (msg.role === 'board') {
-        send(ws, { type: 'hello', roomUrl: ROOM_URL, roomCode: ROOM_CODE, qr: qrDataUrl });
+        if (!masterWs || masterWs.readyState !== 1) { masterWs = ws; ws.isMaster = true; }
+        else ws.isMaster = false;
+        send(ws, { type: 'hello', roomUrl: ROOM_URL, boardUrl: BOARD_URL, roomCode: ROOM_CODE, qr: qrDataUrl, master: !!ws.isMaster });
       } else if (msg.role === 'remote') {
         let team = -1, slot = -1;
         for (let t = 0; t < 2 && team < 0; t++) {
-          if (teamRemoteCount(t) < maxPerTeam()) {
-            team = t;
-            slot = teamRemoteCount(t);
-            while (remoteSlots[t].length <= slot) remoteSlots[t].push(null);
-            remoteSlots[t][slot] = ws;
+          for (let s = 0; s < maxPerTeam(); s++) {
+            if (!remoteSlots[t][s]) { team = t; slot = s; remoteSlots[t][s] = ws; break; }
           }
         }
         if (team === -1) { send(ws, { type: 'reject', reason: 'Room full' }); ws.close(); return; }
         ws.team = team; ws.slot = slot;
-        send(ws, { type: 'welcome', team, slot, maxPerTeam: maxPerTeam(), mode: settings.mode, name: teams[team].name, color: teams[team].color, dark: teams[team].dark, teamColors: teams.map(t => ({ color: t.color, dark: t.dark })) });
+        send(ws, { type: 'welcome', team, slot, maxPerTeam: maxPerTeam(), mode: settings.mode, name: teams[team].name, userName: slotNames[team][slot] || null, color: teams[team].color, dark: teams[team].dark, teamColors: teams.map(t => ({ color: t.color, dark: t.dark })) });
       }
       return;
     }
 
-    if (msg.type === 'reset' && ws.role === 'board') { state = newState(); message('New match — place your players'); return; }
-    if ((msg.type === 'setSettings' || msg.type === 'setTeamColor' || msg.type === 'freeMatch') && ws.role === 'board') { handleRemote(-1, 0, msg); return; }
+    if (msg.type === 'reset' && ws.role === 'board') { if (ws.isMaster) { state = newState(); message('New match — place your players'); } return; }
+    if ((msg.type === 'setSettings' || msg.type === 'setTeamColor' || msg.type === 'freeMatch') && ws.role === 'board') {
+      if (ws.isMaster) handleRemote(-1, 0, msg); // spectators are view-only
+      return;
+    }
     if (msg.type === 'camRotate' && ws.role === 'remote') {
-      const dx = clamp(+msg.dx || 0, -2, 2), dy = clamp(+msg.dy || 0, -2, 2);
-      if (dx || dy) for (const s of sockets) if (s.role === 'board') send(s, { type: 'camRotate', dx, dy });
+      // Camera rotation is locked to the player whose turn it is
+      // (in 2v2: the active teammate; free match: anyone driving).
+      const isTurnPerson = state.freeMatch
+        ? true
+        : (state.phase === 'turn' && ws.team === state.currentTeam && (maxPerTeam() === 1 || ws.slot === state.activeSlot));
+      if (isTurnPerson) {
+        const dx = clamp(+msg.dx || 0, -2, 2), dy = clamp(+msg.dy || 0, -2, 2);
+        if (dx || dy) for (const s of sockets) if (s.role === 'board') send(s, { type: 'camRotate', dx, dy });
+      }
       return;
     }
     if (ws.role === 'remote' && ws.team != null) handleRemote(ws.team, ws.slot, msg);
   });
   ws.on('close', () => {
     sockets.delete(ws);
-    if (ws.role === 'remote' && ws.team != null && ws.slot != null) remoteSlots[ws.team][ws.slot] = null;
+    if (ws.role === 'remote' && ws.team != null && ws.slot != null) {
+      remoteSlots[ws.team][ws.slot] = null;
+      if (!state.freeMatch && state.phase === 'turn' && state.currentTeam === ws.team && state.activeSlot === ws.slot) {
+        state.activeSlot = firstConnectedSlot(ws.team);
+      }
+    }
+    if (ws.isMaster) {
+      ws.isMaster = false;
+      masterWs = null;
+      for (const s of sockets) {
+        if (s.role === 'board') { s.isMaster = true; masterWs = s; send(s, { type: 'master', master: true }); break; }
+      }
+    }
   });
 });
 

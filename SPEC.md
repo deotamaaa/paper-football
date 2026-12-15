@@ -27,6 +27,16 @@ First team to 5 goals wins.
 - **Team names**: each phone can set its team name (shows on board + remotes).
 - **Player names**: each of the 5 cards can be individually named during setup;
   the name renders above the card on the board.
+- **Room Master**: the first board screen to connect is the master — only it can
+  change match settings / start a new match. Later board screens are spectators
+  (view-only, still get live state). If the master disconnects, the next board
+  is promoted. The board's **Share watch link** copies the spectator URL; set
+  `PUBLIC_BASE_URL` (e.g. a tunnel URL) so share/QR links work over the internet.
+- Team names, player names, and team colours are **setup-only**: the fields hide
+  and the server rejects changes once the match starts.
+- **User names (2v2)**: each phone can set its own user name during setup; the
+  board rosters list each connected user under their team (slot P1/P2) so
+  teammates are distinguishable.
 
 ---
 
@@ -39,11 +49,15 @@ First team to 5 goals wins.
    - name each player,
    - **re-roll their roster's stats** up to 3 times,
    - press **Ready** to early-start (match starts when both Ready).
-3. **First kickoff** — coin flip.
+3. **Kickoff setup** — coin flip (match start) or conceding team (after goals):
+   both teams position around the centre circle (own half), press Ready or wait
+   out the kickoff timer; the kickoff team's closest player to the ball then
+   takes the first kick.
 4. **Turns** — teams alternate. One turn = up to 2 moves + 1 kick. In **2v2**
    mode each team has two phones sharing the turn window: each phone keeps its
-   own selection, and once a player has been moved (or grabbed) by one teammate
-   in a turn, the other teammate cannot move that player again that turn. Any
+   own selection, but moves are **sequential** — only the active teammate
+   (token passes after each committed move) may move a player, and once a player
+   has been moved/grabbed they are locked for the other teammate that turn. Any
    teammate may shoot with an in-range player.
 5. **Goal** — ball fully crosses the goal line between the posts.
 6. **Win** — reach the goals-to-win target (default 3), or lead at full time.

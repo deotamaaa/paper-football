@@ -11,7 +11,10 @@ const elTimerBar = document.getElementById('timerBar');
 const elMsg = document.getElementById('msg');
 const nameInput = document.getElementById('nameInput');
 const nameInputLand = document.getElementById('nameInputLand');
+const userNameInput = document.getElementById('userNameInput');
+const userNameLand = document.getElementById('userNameLand');
 const teamColorInput = document.getElementById('teamColorInput');
+const teamColorWrap = document.getElementById('teamColorWrap');
 const playerNameWrap = document.getElementById('playerNameWrap');
 const playerNameInput = document.getElementById('playerNameInput');
 const playerNameLabel = document.getElementById('playerNameLabel');
@@ -37,6 +40,13 @@ const MW = 1000, MH = 640;
 let team = 0;
 let otherName = 'Team B';
 let nameTouched = false;
+let userNameTouched = false;
+
+function syncUserInputs(name) {
+  [userNameInput, userNameLand].forEach(inp => {
+    if (inp && document.activeElement !== inp) inp.value = name;
+  });
+}
 
 function syncNameInputs(name) {
   [nameInput, nameInputLand].forEach(inp => {
@@ -116,6 +126,7 @@ function connect() {
       elConn.textContent = `Connected as ${m.name}${m.maxPerTeam > 1 ? ' · P' + ((m.slot || 0) + 1) : ''}`;
       elConn.style.color = m.color;
       if (!nameTouched) syncNameInputs(m.name);
+      if (!userNameTouched && m.userName) syncUserInputs(m.userName);
     } else if (m.type === 'reject') {
       elConn.textContent = 'Room full';
     } else if (m.type === 'status') {
@@ -167,7 +178,8 @@ function drawMirror(s) {
       const selList = (s.selectedSlots && s.selectedSlots[t]) || [s.selected[t]];
       const sel = (s.phase === 'turn' && t === s.currentTeam && selList.includes(i)) ||
                   (s.phase === 'setup' && selList.includes(i)) ||
-                  (s.phase === 'halftime' && selList.includes(i));
+                  (s.phase === 'halftime' && selList.includes(i)) ||
+                  (s.phase === 'kickoff' && selList.includes(i));
       const label = p.name ? p.name : String(i + 1);
       const tw = mctx.measureText(label).width;
       const wp = Math.max(34, tw + 18), hp = 27;
@@ -220,6 +232,7 @@ function drawMirror(s) {
 function onStatus(s) {
   otherName = s.names[1 - team];
   if (!nameTouched) syncNameInputs(s.names[team]);
+  if (!userNameTouched && s.userName) syncUserInputs(s.userName);
   if (Array.isArray(s.teamColors) && s.teamColors[team] && s.teamColors[team].color) {
     document.body.style.setProperty('--accent', s.teamColors[team].color);
     if (s.color) elConn.style.color = s.color;
@@ -229,8 +242,15 @@ function onStatus(s) {
 
   const inTurn = s.phase === 'turn' && s.yourTurn;
   const inSetup = s.phase === 'setup';
+  // team name + colour are setup-only: hidden once the match starts
+  if (teamColorWrap) teamColorWrap.style.display = inSetup ? 'flex' : 'none';
+  if (nameInput) nameInput.style.display = inSetup ? '' : 'none';
+  if (nameInputLand) nameInputLand.style.display = inSetup ? '' : 'none';
+  if (userNameInput) userNameInput.style.display = inSetup ? '' : 'none';
+  if (userNameLand) userNameLand.style.display = inSetup ? '' : 'none';
   const inPause = s.paused;                       // this team is pausing
   const inHalftime = s.phase === 'halftime';
+  const inKickoff = s.phase === 'kickoff';
 
   if (s.selected != null) curSelected = s.selected;
 
@@ -239,6 +259,7 @@ function onStatus(s) {
   if ((s.phase === 'turn' || s.phase === 'simulate') && !s.freeMatch && s.timersEnabled !== false) phaseLabel = `Half ${s.half} · ${Math.ceil(s.halfMs / 1000)}s`;
   else if ((s.phase === 'turn' || s.phase === 'simulate') && s.freeMatch) phaseLabel = 'FREE MATCH';
   else if (s.phase === 'turn' || s.phase === 'simulate') phaseLabel = `Half ${s.half}`;
+  else if (s.phase === 'kickoff') phaseLabel = 'KICKOFF SETUP';
   else if (s.phase === 'paused') phaseLabel = s.freeMatch ? 'FREE MATCH · PAUSED' : 'Paused';
   else if (s.phase === 'halftime') phaseLabel = 'Half time — reposition';
   else if (s.phase === 'goal') phaseLabel = 'GOAL!';
@@ -262,7 +283,8 @@ function onStatus(s) {
       turnText = `FREE MATCH · ${s.names[s.currentTeam]}'s turn · ${s.movesLeft} move${s.movesLeft === 1 ? '' : 's'}`;
     } else {
       turnText = (s.yourTurn ? 'YOUR TURN' : `${otherName}'s turn`);
-      if (s.yourTurn) turnText += ` · ${s.movesLeft} move${s.movesLeft === 1 ? '' : 's'}`;
+      if (s.yourTurn && s.canMove === false) turnText += ' · wait teammate';
+      else if (s.yourTurn) turnText += ` · ${s.movesLeft} move${s.movesLeft === 1 ? '' : 's'}`;
       rem = s.turnMs; total = s.turnTotal; showTimer = true;
     }
   } else if (s.phase === 'paused') {
@@ -275,6 +297,9 @@ function onStatus(s) {
   } else if (s.phase === 'halftime') {
     turnText = `Reposition${s.halftimeReady ? ' · ready ✓' : ''}`;
     rem = s.halftimeMs; total = s.halftimeMs + 1; showTimer = true;
+  } else if (s.phase === 'kickoff') {
+    turnText = `Kickoff setup — ${s.names[s.kickoffTeam]} to start${s.kickoffReady ? ' · ready ✓' : ''}`;
+    rem = s.kickoffMs; total = s.kickoffTotal || 1; showTimer = true;
   } else if (s.phase === 'simulate') {
     turnText = s.freeMatch ? 'FREE MATCH …' : '…';
   } else if (s.phase === 'goal') {
@@ -297,7 +322,7 @@ function onStatus(s) {
 
   pbtns.forEach(b => {
     b.classList.toggle('sel', +b.dataset.n === s.selected);
-    b.disabled = !(inTurn || inSetup || inPause || inHalftime);
+    b.disabled = !(inTurn || inSetup || inPause || inHalftime || inKickoff);
   });
 
   // buttons
@@ -307,10 +332,10 @@ function onStatus(s) {
   btnResume.style.display = inPause ? '' : 'none';
   btnCancel.style.display = inTurn ? '' : 'none';
   btnSkip.style.display = inTurn ? '' : 'none';
-  btnReady.style.display = (inSetup || inHalftime) ? '' : 'none';
+  btnReady.style.display = (inSetup || inHalftime || inKickoff) ? '' : 'none';
   btnReroll.style.display = inSetup ? '' : 'none';
-  btnReady.disabled = inHalftime ? s.halftimeReady : s.ready;
-  btnReady.textContent = inHalftime ? 'Ready for next half' : 'Ready';
+  btnReady.disabled = inKickoff ? s.kickoffReady : (inHalftime ? s.halftimeReady : s.ready);
+  btnReady.textContent = inKickoff ? 'Ready for kickoff' : (inHalftime ? 'Ready for next half' : 'Ready');
   btnReroll.disabled = s.rerollsLeft <= 0;
   btnReroll.textContent = 'Re-roll (' + s.rerollsLeft + ')';
   if (btnFree) {
@@ -319,10 +344,11 @@ function onStatus(s) {
   }
 
   // joysticks
-  const moveActive = inTurn || inSetup || inPause || inHalftime;
-  joyMove.classList.toggle('disabled', !moveActive);
+  const moveActive = inTurn || inSetup || inPause || inHalftime || inKickoff;
+  joyMove.classList.toggle('disabled', !(moveActive && s.canMove !== false));
   const shootActive = inTurn && s.inRange && !s.kicked;
   [btnLand, btnLob].forEach(b => { if (b) b.classList.toggle('disabled', !shootActive); });
+  if (joyCam) joyCam.classList.toggle('disabled', s.canRotateCam === false);
 
   // per-player naming (setup only)
   const showNaming = inSetup;
@@ -356,6 +382,15 @@ function bindNameInput(inp) {
 }
 bindNameInput(nameInput);
 bindNameInput(nameInputLand);
+
+// ---- user name (per-phone identity, shown on the board roster) ----
+function bindUserInput(inp) {
+  if (!inp) return;
+  inp.addEventListener('change', () => { userNameTouched = true; syncUserInputs(inp.value); send({ type: 'userName', name: inp.value }); });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { inp.blur(); userNameTouched = true; syncUserInputs(inp.value); send({ type: 'userName', name: inp.value }); } });
+}
+bindUserInput(userNameInput);
+bindUserInput(userNameLand);
 
 // ---- player name ----
 playerNameInput.addEventListener('change', () => send({ type: 'playerName', n: curSelected, name: playerNameInput.value }));

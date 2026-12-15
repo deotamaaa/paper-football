@@ -632,7 +632,7 @@ function orbitPose() {
 
 function isSelected(s, t, i) {
   const list = (s.selectedSlots && s.selectedSlots[t]) || [s.selected[t]];
-  if (s.phase === 'setup' || s.phase === 'halftime') return list.includes(i);
+  if (s.phase === 'setup' || s.phase === 'halftime' || s.phase === 'kickoff') return list.includes(i);
   if (s.phase === 'paused') return s.pausedBy === t && list.includes(i);
   if (s.phase === 'turn') return s.currentTeam === t && list.includes(i);
   return false;

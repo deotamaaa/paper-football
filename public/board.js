@@ -11,6 +11,8 @@ const ctx = canvas.getContext('2d');
 const elQr = document.getElementById('qr');
 const elCode = document.getElementById('code');
 const elUrl = document.getElementById('url');
+const elWatch = document.getElementById('watchUrl');
+const elMasterBadge = document.getElementById('masterBadge');
 const elTurn = document.getElementById('turn');
 const elScoreRed = document.getElementById('scoreRed');
 const elScoreBlue = document.getElementById('scoreBlue');
@@ -22,6 +24,7 @@ const joinPanel = document.getElementById('join');
 const btnAgain = document.getElementById('btnAgain');
 const btnSettings = document.getElementById('btnSettings');
 const btnFree = document.getElementById('btnFree');
+const btnShare = document.getElementById('btnShare');
 const btnSaveSettings = document.getElementById('btnSaveSettings');
 const settingsPanel = document.getElementById('settingsPanel');
 const rosterEls = [document.getElementById('roster0'), document.getElementById('roster1')];
@@ -33,6 +36,7 @@ const settingInputs = {
   halves: document.getElementById('setHalves'),
   winScore: document.getElementById('setWinScore'),
   halftimeTime: document.getElementById('setHalftime'),
+  kickoffTime: document.getElementById('setKickoff'),
   pauseTime: document.getElementById('setPauseTime'),
   pauses: document.getElementById('setPauses'),
   statMin: document.getElementById('setStatMin'),
@@ -46,7 +50,7 @@ const colorInputs = [
 ];
 const timersEnabledInput = document.getElementById('setTimersEnabled');
 const modeInput = document.getElementById('setMode');
-const DURATION_KEYS = new Set(['turnTime', 'setupTime', 'halfDuration', 'halftimeTime', 'pauseTime']);
+const DURATION_KEYS = new Set(['turnTime', 'setupTime', 'halfDuration', 'halftimeTime', 'kickoffTime', 'pauseTime']);
 
 function fmtMS(sec) {
   const s = Math.max(0, Math.round(+sec || 0));
@@ -68,6 +72,7 @@ const TEAMS = [
 let latest = null;
 let lastRosterSig = null;
 let ws;
+let amMaster = false;
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}`);
@@ -79,6 +84,12 @@ function connect() {
       elCode.textContent = m.roomCode;
       elUrl.textContent = m.roomUrl;
       elUrl.href = m.roomUrl;
+      if (elWatch && m.boardUrl) { elWatch.textContent = m.boardUrl; elWatch.href = m.boardUrl; }
+      amMaster = !!m.master;
+      updateMasterUI();
+    } else if (m.type === 'master') {
+      amMaster = !!m.master;
+      updateMasterUI();
     } else if (m.type === 'state') {
       latest = m;
       window.pfLatest = m;
@@ -145,9 +156,39 @@ window.addEventListener('keydown', (e) => {
   else if ((e.key === 't' || e.key === 'T') && viewMode === '3d') rotateCamera();
 });
 
+function updateMasterUI() {
+  if (elMasterBadge) {
+    elMasterBadge.textContent = amMaster ? '★ Room Master' : 'Spectator';
+    elMasterBadge.className = 'badge' + (amMaster ? ' master' : '');
+  }
+  [btnSettings, btnFree, btnAgain, btnSaveSettings].forEach(b => { if (b) b.disabled = !amMaster; });
+  if (!amMaster) settingsPanel.style.display = 'none';
+}
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (err) { /* fall through */ }
+  const ta = document.createElement('textarea');
+  ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+  ta.remove();
+  if (!ok) window.prompt('Copy this link:', t);
+  return ok;
+}
+
+if (btnShare) btnShare.addEventListener('click', async () => {
+  const url = (elWatch && elWatch.href && elWatch.href !== '#') ? elWatch.href : location.href;
+  const ok = await copyText(url);
+  const old = btnShare.textContent;
+  btnShare.textContent = ok ? 'Link copied!' : 'Copy failed';
+  setTimeout(() => { btnShare.textContent = old; }, 1600);
+});
+
 btnAgain.addEventListener('click', () => ws.send(JSON.stringify({ type: 'reset' })));
 if (btnFree) btnFree.addEventListener('click', () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'freeMatch' })); });
 btnSettings.addEventListener('click', () => {
+  if (!amMaster) return;
   const show = settingsPanel.style.display === 'none';
   settingsPanel.style.display = show ? 'block' : 'none';
   if (show && latest && latest.settings) fillSettings(latest.settings);
@@ -250,9 +291,12 @@ function syncTeamColors(s) {
 
 function updateHud(s) {
   syncTeamColors(s);
+  colorInputs.forEach(inp => { if (inp) inp.disabled = s.phase !== 'setup'; });
   elScoreRed.textContent = `${s.names[0]} ${s.score[0]}`;
   elScoreBlue.textContent = `${s.score[1]} ${s.names[1]}`;
-  const cntTxt = t => (s.remoteCount && s.maxPerTeam > 1) ? ` (${s.remoteCount[t]}/${s.maxPerTeam})` : '';
+  const maxPt = s.maxPerTeam || (s.settings && s.settings.mode === '2v2' ? 2 : 1);
+  const counts = s.remoteCount || [s.connected[0] ? 1 : 0, s.connected[1] ? 1 : 0];
+  const cntTxt = t => (maxPt > 1) ? ` (${counts[t]}/${maxPt})` : '';
   elName0.textContent = s.names[0] + cntTxt(0);
   elName1.textContent = s.names[1] + cntTxt(1);
 
@@ -269,15 +313,17 @@ function updateHud(s) {
     const hr = s.halftimeReady || [false, false];
     turn = `Half time — reposition${timersOff ? '' : ` · ${Math.ceil(s.halftimeMs / 1000)}s`} · ${s.names[0]} ${hr[0] ? '✓' : '…'} / ${s.names[1]} ${hr[1] ? '✓' : '…'}`;
   }
+  else if (s.phase === 'kickoff') {
+    const kr = s.kickoffReady || [false, false];
+    turn = `Kickoff setup${timersOff ? '' : ` · ${Math.ceil(s.kickoffMs / 1000)}s`} · ${s.names[s.kickoffTeam]} to kick off · ${s.names[0]} ${kr[0] ? '✓' : '…'} / ${s.names[1]} ${kr[1] ? '✓' : '…'}`;
+  }
   else if (s.phase === 'gameover') turn = 'Full time';
   elTurn.textContent = turn;
 
   elDot0.className = 'dot red' + (s.connected[0] ? ' on' : '');
   elDot1.className = 'dot blue' + (s.connected[1] ? ' on' : '');
 
-  const roomFull = (s.remoteCount && s.maxPerTeam)
-    ? (s.remoteCount[0] >= s.maxPerTeam && s.remoteCount[1] >= s.maxPerTeam)
-    : (s.connected[0] && s.connected[1]);
+  const roomFull = counts[0] >= maxPt && counts[1] >= maxPt;
   joinPanel.style.display = roomFull ? 'none' : 'flex';
 
   renderRosters(s);
@@ -300,12 +346,17 @@ function statRow(label, val) {
 }
 
 function renderRosters(s) {
-  const sig = JSON.stringify([s.names, s.teamColors, s.players.map(t => t.map(p => [p.name, p.stats])), s.rerollsLeft]);
+  const sig = JSON.stringify([s.names, s.teamColors, s.users, s.phase, s.currentTeam, s.activeSlot, s.players.map(t => t.map(p => [p.name, p.stats])), s.rerollsLeft]);
   if (sig === lastRosterSig) return;
   lastRosterSig = sig;
 
   for (let t = 0; t < 2; t++) {
     let html = `<div class="rhead">${esc(s.names[t])}</div>`;
+    const users = (s.users && s.users[t]) || [];
+    html += `<div class="rusers">` + users.map(u => {
+      const isActive = s.phase === 'turn' && t === s.currentTeam && u.slot === s.activeSlot;
+      return `<div class="urow${u.connected ? '' : ' off'}${isActive ? ' active' : ''}"><span class="udot"></span><span class="uname">${isActive ? '▶ ' : ''}${esc(u.name || ('P' + (u.slot + 1) + ' — waiting…'))}</span></div>`;
+    }).join('') + `</div>`;
     for (let i = 0; i < s.players[t].length; i++) {
       const p = s.players[t][i];
       const st = p.stats;
@@ -449,7 +500,7 @@ function drawPlayers() {
     for (let i = 0; i < latest.players[t].length; i++) {
       const selList = (latest.selectedSlots && latest.selectedSlots[t]) || [latest.selected[t]];
       let sel = false;
-      if (latest.phase === 'setup' || latest.phase === 'halftime') sel = selList.includes(i);
+      if (latest.phase === 'setup' || latest.phase === 'halftime' || latest.phase === 'kickoff') sel = selList.includes(i);
       else if (latest.phase === 'paused' && latest.pausedBy === t) sel = selList.includes(i);
       else if (latest.phase === 'turn') sel = (t === latest.currentTeam && selList.includes(i));
       drawPlayer(latest.players[t][i], TEAMS[t].color, TEAMS[t].dark, i, sel);

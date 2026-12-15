@@ -26,6 +26,10 @@
   .score.blue { background: rgba(59,125,216,0.22); color: #a8ccff; }
   .vs { color: #8b97a3; font-size: 13px; }
   #turn { color: #f0d9a8; font-weight: 600; }
+  .badge { font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: 10px; background: #3a4a58; color: #cfd8df; white-space: nowrap; }
+  .badge.master { background: #b8860b; color: #fff; }
+  #join .shareRow { margin-top: 4px; font-size: 12px; color: #5b4528; }
+  #join .shareRow a { color: #24518f; }
   #join {
     display: flex; align-items: center; gap: 14px;
     background: rgba(255,255,255,0.95); color: #333;
@@ -55,6 +59,12 @@
     padding: 6px; border-radius: 6px; margin-bottom: 6px;
     color: #fff; background: var(--c);
   }
+  .rusers { margin: 0 0 6px; font-size: 11px; color: #cfd8df; }
+  .urow { display: flex; align-items: center; gap: 6px; padding: 1px 2px; }
+  .urow .udot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--c); }
+  .urow.off { opacity: 0.45; }
+  .urow.active { color: #ffd76a; font-weight: 700; }
+  .urow .uname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .prow { margin-bottom: 6px; padding: 6px; background: rgba(0,0,0,0.18); border-radius: 6px; }
   .phead { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
   .pnum { color: #9aa7b4; font-weight: 700; }
@@ -99,6 +109,7 @@
   #btnSaveSettings { margin-top: 10px; background: #b8860b; border: 1px solid #e6b422; }
   #btnView { background: #6a4c93; border-color: #9b7bd0; }
   #btnFree { background: #7a5c1e; border-color: #d9a441; }
+  #btnShare { background: #2f5e8a; border-color: #4a86b8; }
   #btnRosters { background: #3a4a58; display: none; }
   #btnCamera { background: #3a4a58; display: none; }
   #btnRotateCam { background: #3a4a58; display: none; }
@@ -164,6 +175,7 @@
       <span class="vs">vs</span>
       <span class="score blue" id="scoreBlue">0 Team B</span>
       <span id="turn">connecting…</span>
+      <span id="masterBadge" class="badge">…</span>
     </div>
   </header>
 
@@ -173,6 +185,7 @@
       <div class="title">Scan to join (same Wi-Fi)</div>
       <div class="code" id="code">----</div>
       <a id="url" href="#" target="_blank"></a>
+      <div class="shareRow">Watch: <a id="watchUrl" href="#" target="_blank"></a></div>
       <div class="dots">
         <span id="dot0" class="dot red"></span> <span id="name0">Team A</span>
         <span id="dot1" class="dot blue"></span> <span id="name1">Team B</span>
@@ -193,6 +206,7 @@
     <button id="btnCamera" title="Cycle camera: Auto / Overhead / Look (C); drag to look around in Look mode">Camera: Auto</button>
     <button id="btnRotateCam" title="Rotate the 3rd-person camera 45° (T)">Rotate cam</button>
     <button id="btnRosters" title="Show / hide rosters (R)">Rosters</button>
+    <button id="btnShare" title="Copy the spectator watch link">Share watch link</button>
     <button id="btnSettings">Settings</button>
     <button id="btnFree">Free match</button>
     <button id="btnAgain">New match</button>
@@ -208,6 +222,7 @@
     <div class="srow"><label>Goals to win</label><input id="setWinScore" type="number" min="1" max="99"></div>
     <div class="srow"><label>Match mode</label><select id="setMode"><option value="1v1">1v1 — 2 phones</option><option value="2v2">2v2 — 4 phones</option></select></div>
     <div class="srow"><label>Halftime reposition (m:ss)</label><input id="setHalftime" type="text" inputmode="numeric" placeholder="1:00"></div>
+    <div class="srow"><label>Kickoff setup (m:ss)</label><input id="setKickoff" type="text" inputmode="numeric" placeholder="0:20"></div>
     <div class="srow"><label>Pause duration (m:ss)</label><input id="setPauseTime" type="text" inputmode="numeric" placeholder="0:30"></div>
     <div class="srow"><label>Pauses per team</label><input id="setPauses" type="number" min="0" max="10"></div>
     <div class="srow"><label>Stat floor</label><input id="setStatMin" type="number" min="0" max="90"></div>
