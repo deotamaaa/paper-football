@@ -111,6 +111,29 @@
   #btnFree { background: #7a5c1e; border-color: #d9a441; }
   #btnShare { background: #2f5e8a; border-color: #4a86b8; }
   #btnSound { background: #3a4a58; }
+  #botLogPanel {
+    position: fixed; left: 10px; bottom: 70px; z-index: 55;
+    width: min(420px, 92vw);
+    background: rgba(18,26,34,0.94); border: 1px solid #55677a; border-radius: 10px;
+    color: #d7e0e8; font-size: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  }
+  #botLogPanel .blHead {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 10px; border-bottom: 1px solid rgba(255,255,255,0.08);
+    font-weight: 700; color: #f0d9a8;
+    cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  #botLogPanel .blHead:active { cursor: grabbing; }
+  #botLogPanel .blHead button {
+    font-size: 11px; padding: 3px 9px; border-radius: 6px;
+    background: #33424f; color: #d7e0e8; border: 1px solid #55677a; cursor: pointer;
+  }
+  #botLogBody { max-height: 180px; overflow-y: auto; padding: 6px 10px; font-family: ui-monospace, Menlo, monospace; }
+  #botLogBody .blRow { padding: 1.5px 0; white-space: nowrap; }
+  #botLogBody .blTime { color: #7d8fa3; }
+  #botLogBody .blWho { color: var(--c, #d7e0e8); font-weight: 700; }
+  #botLogBody .blEmpty { color: #7d8fa3; padding: 4px 0; }
+  /* bot log panel is draggable in both views (drag its header) */
   #btnStop { background: #8a3324; border-color: #e4572e; }
   #btnMatch { background: #3a4a58; border-color: #7d94a8; color: #fff; font-weight: 700; }
   #btnJoinToggle {
@@ -222,6 +245,11 @@
     <div id="roster1" class="roster" style="--c:#3b7dd8"></div>
   </div>
 
+  <div id="botLogPanel">
+    <div class="blHead" id="botLogHead"><span>Bot Log — drag to move</span><button id="btnClearLog" type="button">Clear</button></div>
+    <div id="botLogBody"><div class="blEmpty">No bot decisions yet — set a slot to Bot in Settings.</div></div>
+  </div>
+
   <div id="controls">
     <button id="btnView" title="Toggle 2D / 3D (V)">2D view</button>
     <button id="btnCamera" title="Cycle camera: Auto / Overhead / Look (C); drag to look around in Look mode">Camera: Auto</button>
@@ -260,6 +288,7 @@
       <div class="srow"><label>Bot A2</label><select id="setBot1"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
       <div class="srow"><label>Bot B1</label><select id="setBot2"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
       <div class="srow"><label>Bot B2</label><select id="setBot3"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
+      <div class="srow"><label>Bot log panel</label><input id="setBotLog" type="checkbox"></div>
     </details>
     <details class="sgroup">
       <summary>Pauses &amp; moves</summary>

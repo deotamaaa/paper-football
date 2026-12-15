@@ -30,6 +30,12 @@ const matchMenu = document.getElementById('matchMenu');
 const btnJoinToggle = document.getElementById('btnJoinToggle');
 const btnShare = document.getElementById('btnShare');
 const btnSound = document.getElementById('btnSound');
+const btnLog = document.getElementById('btnLog');
+const btnClearLog = document.getElementById('btnClearLog');
+const botLogPanel = document.getElementById('botLogPanel');
+const botLogBody = document.getElementById('botLogBody');
+const botLogHead = document.getElementById('botLogHead');
+const botLogInput = document.getElementById('setBotLog');
 const btnSaveSettings = document.getElementById('btnSaveSettings');
 const settingsPanel = document.getElementById('settingsPanel');
 const rosterEls = [document.getElementById('roster0'), document.getElementById('roster1')];
@@ -79,6 +85,9 @@ let latest = null;
 let lastRosterSig = null;
 let ws;
 let amMaster = false;
+let lastLogSig = '';
+let logClearedSeq = 0;
+let lastLogEntries = [];
 let joinVisible = true;
 let lastRoomFull = false;
 
@@ -400,6 +409,7 @@ function fillSettings(s) {
   if (timersEnabledInput && typeof s.timersEnabled === 'boolean') timersEnabledInput.checked = s.timersEnabled;
   if (modeInput && (s.mode === '1v1' || s.mode === '2v2')) modeInput.value = s.mode;
   if (Array.isArray(s.botSlots)) s.botSlots.forEach((v, i) => { if (botInputs[i]) botInputs[i].value = v; });
+  if (botLogInput) botLogInput.checked = logVisible;
 }
 
 function fillTeamColors(s) {
@@ -463,6 +473,81 @@ function syncTeamColors(s) {
   elDot1.style.background = s.connected && s.connected[1] ? TEAMS[1].color : '';
 }
 
+let logVisible = localStorage.getItem('pf.botlog') !== 'off';
+if (botLogPanel) botLogPanel.style.display = logVisible ? '' : 'none';
+if (botLogInput) {
+  botLogInput.checked = logVisible;
+  botLogInput.addEventListener('change', () => {
+    logVisible = botLogInput.checked;
+    localStorage.setItem('pf.botlog', logVisible ? 'on' : 'off');
+    if (botLogPanel) botLogPanel.style.display = logVisible ? '' : 'none';
+    lastLogSig = '';
+    if (latest) renderBotLog(latest);
+  });
+}
+// drag the log panel by its header (position saved)
+if (botLogPanel && botLogHead) {
+  try {
+    const pos = JSON.parse(localStorage.getItem('pf.botlogpos') || 'null');
+    if (pos && isFinite(pos.x) && isFinite(pos.y)) {
+      botLogPanel.style.left = pos.x + 'px';
+      botLogPanel.style.top = pos.y + 'px';
+      botLogPanel.style.bottom = 'auto';
+    }
+  } catch (err) { /* ignore bad stored pos */ }
+  let logDrag = null;
+  botLogHead.addEventListener('pointerdown', (e) => {
+    if (e.target === btnClearLog) return;
+    const r = botLogPanel.getBoundingClientRect();
+    logDrag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height };
+    try { botLogHead.setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ }
+    botLogPanel.style.left = r.left + 'px';
+    botLogPanel.style.top = r.top + 'px';
+    botLogPanel.style.bottom = 'auto';
+    e.preventDefault();
+  });
+  botLogHead.addEventListener('pointermove', (e) => {
+    if (!logDrag || e.pointerId !== logDrag.id) return;
+    const nx = Math.max(0, Math.min(window.innerWidth - logDrag.w, e.clientX - logDrag.dx));
+    const ny = Math.max(0, Math.min(window.innerHeight - logDrag.h, e.clientY - logDrag.dy));
+    botLogPanel.style.left = nx + 'px';
+    botLogPanel.style.top = ny + 'px';
+  });
+  const endLogDrag = (e) => {
+    if (!logDrag || e.pointerId !== logDrag.id) return;
+    logDrag = null;
+    try { localStorage.setItem('pf.botlogpos', JSON.stringify({ x: botLogPanel.offsetLeft, y: botLogPanel.offsetTop })); } catch (err) { /* ignore */ }
+  };
+  botLogHead.addEventListener('pointerup', endLogDrag);
+  botLogHead.addEventListener('pointercancel', endLogDrag);
+}
+if (btnClearLog) btnClearLog.addEventListener('click', () => {
+  logClearedSeq = lastLogEntries.length ? lastLogEntries[lastLogEntries.length - 1].seq : logClearedSeq;
+  lastLogSig = '';
+  if (latest) renderBotLog(latest);
+});
+
+function renderBotLog(s) {
+  if (!botLogBody || !botLogPanel) return;
+  const entries = s.botLog || [];
+  lastLogEntries = entries;
+  if (s.phase === undefined) return;
+  const vis = entries.filter(e => e.seq > logClearedSeq);
+  const sig = (vis.length ? vis[vis.length - 1].seq + '/' + vis.length : '0') + '|' + (s.names || []).join('|');
+  if (sig === lastLogSig) return;
+  lastLogSig = sig;
+  if (!vis.length) {
+    botLogBody.innerHTML = '<div class="blEmpty">No bot decisions yet — set a slot to Bot in Settings.</div>';
+    return;
+  }
+  botLogBody.innerHTML = vis.map(e => {
+    const tc = (s.teamColors && s.teamColors[e.team]) || {};
+    const diffCap = e.diff === 'bot' ? 'Bot' : ('Bot · ' + e.diff[0].toUpperCase() + e.diff.slice(1));
+    return `<div class="blRow"><span class="blTime">${esc(e.time)}</span> <span class="blWho" style="--c:${tc.color || '#d7e0e8'}">${esc((s.names && s.names[e.team]) || '')} P${e.slot + 1} · ${esc(diffCap)}</span> — ${esc(e.text)}</div>`;
+  }).join('');
+  botLogBody.scrollTop = botLogBody.scrollHeight;
+}
+
 function updateHud(s) {
   syncTeamColors(s);
   colorInputs.forEach(inp => { if (inp) inp.disabled = s.phase !== 'setup'; });
@@ -505,6 +590,7 @@ function updateHud(s) {
   applyJoinVisibility();
 
   renderRosters(s);
+  renderBotLog(s);
 }
 
 // ---------------- roster panels ----------------

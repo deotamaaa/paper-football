@@ -19,6 +19,7 @@ const QRCode = require('qrcode');
 const W = 1000;
 const H = 640;
 const GOAL_HALF = 80;
+const GOAL_BAR_H = 45;        // ball centre height (px) above which it flies over the crossbar
 const GOAL_LANE_DEPTH = 90;   // px in front of each goal where players can't be positioned (anti keeper-block)
 const GOAL_LANE_PAD = 10;     // extra px beyond the goalposts
 const PLAYER_W = 44;
@@ -406,6 +407,7 @@ function startKickoffSequence(team) {
   state.kickoffPasser = idx;
   state.kickoffPasserSlot = slot;
   state.kickoffSeq = { team, passer: idx, stage: 'pass' };
+  if (isBotSlot(team, slot)) addBotLog(team, slot, 'kickoff', `Designated taker P${idx + 1} snapped to centre spot`);
   sendSound('whistle');
   message(`${teams[team].name} kickoff — Player ${idx + 1} must pass to a teammate`);
 }
@@ -661,11 +663,11 @@ function stepBall(dt, free = false) {
 
   const mTop = H / 2 - GOAL_HALF, mBot = H / 2 + GOAL_HALF;
   if (b.x < BALL_R) {
-    if (!free && b.y > mTop + BALL_R && b.y < mBot - BALL_R) { scoreGoal(1); return; }
+    if (!free && (b.h || 0) <= GOAL_BAR_H && b.y > mTop + BALL_R && b.y < mBot - BALL_R) { scoreGoal(1); return; }
     wallBounceSound(Math.abs(b.vx));
     b.x = BALL_R; b.vx = -b.vx * WALL_BOUNCE; b.spin += b.vy * 0.02;
   } else if (b.x > W - BALL_R) {
-    if (!free && b.y > mTop + BALL_R && b.y < mBot - BALL_R) { scoreGoal(0); return; }
+    if (!free && (b.h || 0) <= GOAL_BAR_H && b.y > mTop + BALL_R && b.y < mBot - BALL_R) { scoreGoal(0); return; }
     wallBounceSound(Math.abs(b.vx));
     b.x = W - BALL_R; b.vx = -b.vx * WALL_BOUNCE; b.spin += b.vy * 0.02;
   }
@@ -756,7 +758,7 @@ function applyTurnMovement(dt) {
   }
 }
 
-function resolveMoveTackle(moverTeam, moverIdx) {
+function resolveMoveTackle(moverTeam, moverIdx, moverSlot = 0) {
   const mover = teams[moverTeam].players[moverIdx];
   const oppTeam = 1 - moverTeam;
   let oppIdx = -1, oppDist = Infinity;
@@ -799,6 +801,10 @@ function resolveMoveTackle(moverTeam, moverIdx) {
   const winnerTeam = moverWins ? moverTeam : oppTeam;
   const winnerIdx = moverWins ? moverIdx : oppIdx;
   sendSound('tackle', { moverWon: moverWins });
+  if (isBotSlot(moverTeam, moverSlot) || [0, 1].some(sl => isBotSlot(loserTeam, sl))) {
+    addBotLog(moverTeam, moverSlot, 'duel',
+      `Duel P${moverIdx + 1} vs P${oppIdx + 1}: ${moverWins ? 'won' : 'lost'} (chance ${Math.round(winChance * 100)}%, gap ${gap}) — knockback ${Math.round(kb)}px`);
+  }
   message(`${teams[winnerTeam].name} P${winnerIdx + 1} wins the duel! ${teams[loserTeam].name} P${loserIdx + 1} knocked back`, 2600);
   return victimFrom;
 }
@@ -956,7 +962,7 @@ function handleRemote(team, slot, msg) {
           const p = teams[actTeam].players[idx];
           const dist = Math.hypot(p.x - start.x, p.y - start.y);
           if (dist > 2) {
-            const victim = resolveMoveTackle(actTeam, idx);
+            const victim = resolveMoveTackle(actTeam, idx, effSlot);
             state.movesUsed++;
             if (!state.movedPlayers.includes(idx)) state.movedPlayers.push(idx);
             state.moveHistory.push({ team: actTeam, slot: effSlot, idx, fx: start.x, fy: start.y, victim });
@@ -1156,6 +1162,7 @@ function boardState() {
     kickoffReady: state.kickoffReady,
     kickoffMs: (state.phase === 'kickoff' && state.kickoffDeadline > 0) ? Math.max(0, state.kickoffDeadline - Date.now()) : 0,
     users: usersSnapshot(),
+    botLog: botLog.slice(-60),
     waiting: state.phase === 'setup' && !allTeamsConnected(),
     isKickoff: state.isKickoff,
     ball: { x: state.ball.x, y: state.ball.y, angle: state.ball.angle, h: state.ball.h || 0 },
@@ -1380,6 +1387,16 @@ function botRt(t, s) {
   return botRuntime[k];
 }
 function botSend(t, s, msg) { handleRemote(t, s, msg); }
+let botLogSeq = 0;
+const botLog = [];
+function addBotLog(team, slot, kind, text) {
+  botLog.push({
+    seq: ++botLogSeq,
+    time: new Date().toLocaleTimeString('en-GB'),
+    team, slot, diff: botDifficulty(team, slot) || 'bot', kind, text,
+  });
+  if (botLog.length > 80) botLog.shift();
+}
 function botRand(a, b) { return a + Math.random() * (b - a); }
 function strikerScore(p) {
   return p.stats.power * 0.9 + p.stats.accuracy * 1.0 + p.stats.speed * 0.3;
@@ -1473,7 +1490,11 @@ function genPositionTargets(team, slot, diff) {
   return targets;
 }
 function botReadyOnce(t, s, rt) {
-  if (rt.readySig !== rt.sig) { rt.readySig = rt.sig; botSend(t, s, { type: 'ready' }); }
+  if (rt.readySig !== rt.sig) {
+    rt.readySig = rt.sig;
+    addBotLog(t, s, 'ready', state.phase === 'kickoff' ? 'Kickoff ready — taker positioned' : 'Positioning done — ready');
+    botSend(t, s, { type: 'ready' });
+  }
 }
 function botPositioningTick(t, s, rt, now) {
   const sig = positioningSig();
@@ -1488,6 +1509,9 @@ function botPositioningTick(t, s, rt, now) {
         const best = diffs.includes('hard') ? 'hard' : diffs.includes('normal') ? 'normal' : 'easy';
         const avgTotal = teams[t].players.reduce((a, p) => a + p.stats.power + p.stats.speed + p.stats.accuracy + p.stats.toughness, 0) / 5;
         const should = best === 'hard' ? avgTotal < 275 : best === 'normal' ? (avgTotal < 285 && Math.random() < 0.5) : false;
+        addBotLog(t, s, 'reroll', should
+          ? `Re-rolled stats (team avg ${avgTotal.toFixed(0)}, ${state.rerollsLeft[t] - 1} left)`
+          : `Kept stats (team avg ${avgTotal.toFixed(0)})`);
         if (should) botSend(t, s, { type: 'reroll' });
       }
     }
@@ -1532,12 +1556,11 @@ function moveRadiusFor(team, idx) {
   const sp = teams[team].players[idx].stats.speed;
   return MOVE_RADIUS * (sp >= 90 ? 1.0 : Math.max(0.3, sp / 100));
 }
-function laneBlockers(team, from, to) {
-  const opp = 1 - team;
+function laneBlockers(team, from, to, targetTeam = 1 - team) {
   const vx = to.x - from.x, vy = to.y - from.y;
   const len2 = vx * vx + vy * vy || 1;
   let count = 0, nearest = Infinity;
-  teams[opp].players.forEach(p => {
+  teams[targetTeam].players.forEach(p => {
     const tt = ((p.x - from.x) * vx + (p.y - from.y) * vy) / len2;
     if (tt < 0.03 || tt > 0.97) return;
     const px = from.x + vx * tt, py = from.y + vy * tt;
@@ -1577,18 +1600,19 @@ function chooseKick(team, slot, cands, diff) {
     const p = teams[team].players[idx];
     const gt = goalTargetFor(team);
     const blk = laneBlockers(team, ball, gt);
+    const ownBlk = laneBlockers(team, ball, gt, team);
     const distGoal = Math.hypot(gt.x - ball.x, gt.y - ball.y);
     const need = kickPowerFor(distGoal, false);
     const cap = p.stats.power >= 90 ? 1 : p.stats.power / 100;
     const statW = diff === 'hard' ? 1.3 : diff === 'normal' ? 0.8 : 0.35;
-    const score = -distGoal * 0.4 - blk.count * 140 + (need <= cap + 0.05 ? 60 : -120) + openness(team, ball) * 0.15 + strikerScore(p) * statW;
-    return { idx, p, gt, blk, distGoal, score };
+    const score = -distGoal * 0.4 - blk.count * 140 - ownBlk.count * 100 + (need <= cap + 0.05 ? 60 : -120) + openness(team, ball) * 0.15 + strikerScore(p) * statW;
+    return { idx, p, gt, blk, ownBlk, distGoal, score };
   }).sort((a, b) => b.score - a.score);
   let chosen = scored[0];
   if (diff === 'easy' && Math.random() < 0.25) chosen = scored[Math.floor(Math.random() * scored.length)];
   else if (diff === 'normal' && scored.length > 1 && Math.random() < 0.10) chosen = scored[1];
 
-  let action, lob = false, tx, ty, power;
+  let action, lob = false, tx, ty, power, recvIdx = -1;
   if (diff === 'hard') {
     if (chosen.blk.count === 0) action = 'shoot';
     else if (chosen.blk.nearest < 0.25 && chosen.distGoal < 520) { action = 'shoot'; lob = true; }
@@ -1600,24 +1624,42 @@ function chooseKick(team, slot, cands, diff) {
     action = Math.random() < 0.5 ? 'shoot' : 'pass';
     lob = Math.random() < 0.15;
   }
+  if (action === 'shoot' && !lob && chosen.ownBlk && chosen.ownBlk.count > 0) lob = true; // chip over own blocker
   if (action === 'shoot') {
     tx = chosen.gt.x; ty = chosen.gt.y;
     power = kickPowerFor(chosen.distGoal, lob);
   } else {
     const receivers = teams[team].players.map((p, i) => ({ p, i }))
       .filter(r => r.i !== chosen.idx)
-      .map(r => ({
-        ...r,
-        score: openness(team, r.p) * 1.2 - Math.hypot(r.p.x - ball.x, r.p.y - ball.y) * 0.35 +
-          (team === 0 ? r.p.x : W - r.p.x) * 0.15 + strikerScore(r.p) * (diff === 'hard' ? 0.8 : diff === 'normal' ? 0.5 : 0.2),
-      })).sort((a, b) => b.score - a.score);
+      .map(r => {
+        const dOwnGoal = Math.hypot(r.p.x - (team === 0 ? 0 : W), r.p.y - H / 2);
+        const dangerPenalty = dOwnGoal < 200 ? (200 - dOwnGoal) * 1.5 : 0;
+        return {
+          ...r,
+          score: openness(team, r.p) * 1.2 - Math.hypot(r.p.x - ball.x, r.p.y - ball.y) * 0.35 +
+            (team === 0 ? r.p.x : W - r.p.x) * 0.15 + strikerScore(r.p) * (diff === 'hard' ? 0.8 : diff === 'normal' ? 0.5 : 0.2) - dangerPenalty,
+        };
+      }).sort((a, b) => b.score - a.score);
     let recv = receivers[0];
     if (diff === 'easy' && receivers.length > 1 && Math.random() < 0.3) recv = receivers[Math.floor(Math.random() * receivers.length)];
     if (!recv) return null;
+    recvIdx = recv.i;
     tx = recv.p.x + (team === 0 ? 18 : -18); ty = recv.p.y;
     const pblk = laneBlockers(team, ball, { x: tx, y: ty });
     lob = pblk.count > 0 && diff !== 'easy';
-    power = kickPowerFor(Math.hypot(tx - ball.x, ty - ball.y), lob) * (lob ? 1.1 : 1.15);
+    const distPass = Math.hypot(tx - ball.x, ty - ball.y);
+    const backward = team === 0 ? tx < ball.x : tx > ball.x;
+    if (backward) lob = false; // backward lobs overshoot toward our own goal
+    if (lob) {
+      power = kickPowerFor(distPass, true) * 1.05;
+    } else {
+      power = clamp(distPass * FRICTION * 1.05 / MAX_SPEED, 0.12, 1);
+      const ownGoalX = team === 0 ? 0 : W;
+      if (Math.hypot(tx - ownGoalX, ty - H / 2) < 200) {
+        // near our own goal: cap carry so a missed control can't roll into the net
+        power = Math.min(power, clamp((distPass + 25) * FRICTION / MAX_SPEED, 0.1, 1));
+      }
+    }
   }
   let dx = tx - ball.x, dy = ty - ball.y;
   const len = Math.hypot(dx, dy) || 1;
@@ -1626,7 +1668,11 @@ function chooseKick(team, slot, cands, diff) {
   const extraErr = diff === 'easy' ? botRand(-5, 5) : diff === 'normal' ? botRand(-2, 2) : 0;
   const jitter = diff === 'easy' ? botRand(0.75, 1.25) : diff === 'normal' ? botRand(0.88, 1.12) : 1;
   const rot = rotateAim(dx, dy, extraErr);
-  return { player: chosen.idx, dx: rot.dx, dy: rot.dy, power: clamp(power * jitter, 0.05, 1), lob };
+  const finalPower = clamp(power * jitter, 0.05, 1);
+  return {
+    player: chosen.idx, dx: rot.dx, dy: rot.dy, power: finalPower, lob, recvIdx,
+    debug: `${action} P${chosen.idx + 1} -> (${Math.round(tx)},${Math.round(ty)}) blk${chosen.blk.count} dist${Math.round(chosen.distGoal)} pow${Math.round(finalPower * 100)}%${lob ? ' LOB' : ''} err${extraErr.toFixed(1)}°`,
+  };
 }
 function chooseMove(team, slot) {
   const ball = state.ball;
@@ -1662,7 +1708,7 @@ function chooseMove(team, slot) {
       if (nd <= TACKLE_RANGE && wc > 55) duelBonus = 150;
     }
     const score = -dBall + (dBall - reach <= KICK_RADIUS ? 300 : 0) + strikerScore(p) * diffW + duelBonus;
-    if (score > bestScore) { bestScore = score; best = { idx: i, target }; }
+    if (score > bestScore) { bestScore = score; best = { idx: i, target, duel: duelBonus > 0 }; }
   });
   return best;
 }
@@ -1670,6 +1716,7 @@ function startBotMove(t, s, rt, mv, now) {
   botSend(t, s, { type: 'select', n: mv.idx });
   botSend(t, s, { type: 'joyStart' });
   if (!state.moveStarts[t][s]) { rt.nextAt = now + 350; return; } // rejected (token/owner) — re-decide shortly
+  addBotLog(t, s, 'move', `Move P${mv.idx + 1} -> (${Math.round(mv.target.x)},${Math.round(mv.target.y)})${mv.duel ? ' duel-seeking' : ''}`);
   rt.stage = 'moving';
   rt.player = mv.idx;
   rt.target = mv.target;
@@ -1693,7 +1740,8 @@ function botDecide(t, s, rt, now) {
     let best = null, bestScore = -Infinity;
     teams[t].players.forEach((p, i) => {
       if (i === passerIdx) return;
-      const sc = openness(t, p) - Math.hypot(p.x - ball.x, p.y - ball.y) * 0.3;
+      const dOwn = Math.hypot(p.x - (t === 0 ? 0 : W), p.y - H / 2);
+      const sc = openness(t, p) * 0.3 - Math.hypot(p.x - ball.x, p.y - ball.y) * 1.2 - (dOwn < 200 ? (200 - dOwn) * 2 : 0);
       if (sc > bestScore) { bestScore = sc; best = { p, i }; }
     });
     if (best) {
@@ -1701,6 +1749,7 @@ function botDecide(t, s, rt, now) {
       const lob = blk.count > 0;
       const dist = Math.hypot(best.p.x - ball.x, best.p.y - ball.y);
       const len = dist || 1;
+      addBotLog(t, s, 'kickoff-pass', `Pass P${passerIdx + 1} -> P${best.i + 1}${lob ? ' (lob)' : ''} pow100%`);
       botSend(t, s, { type: 'select', n: passerIdx });
       botSend(t, s, { type: 'aim', dx: (best.p.x - ball.x) / len, dy: (best.p.y - ball.y) / len, lob });
       if (state.aims[t][s]) {
@@ -1729,6 +1778,7 @@ function botDecide(t, s, rt, now) {
   if (inRange.length && !preferStrikerMove) {
     const shot = chooseKick(t, s, inRange, diff);
     if (shot) {
+      addBotLog(t, s, shot.lob ? 'lob' : (shot.debug && shot.debug.startsWith('pass') ? 'pass' : 'shoot'), shot.debug || 'Kick');
       botSend(t, s, { type: 'select', n: shot.player });
       botSend(t, s, { type: 'aim', dx: shot.dx, dy: shot.dy, lob: shot.lob });
       if (state.aims[t][s]) {
@@ -1743,6 +1793,7 @@ function botDecide(t, s, rt, now) {
     if (mv) { startBotMove(t, s, rt, mv, now); return; }
   }
   rt.nextAt = now + botBetweenDelay(diff);
+  addBotLog(t, s, 'skip', 'No shot available — skip turn');
   botSend(t, s, { type: 'skip' });
 }
 function botTurnTick(t, s, rt, now) {
