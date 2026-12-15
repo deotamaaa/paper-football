@@ -238,6 +238,9 @@ function newState() {
     halftimeReady: [false, false],
     kickoffTeam: 0,
     kickoffReady: [false, false],
+    kickoffPasser: -1,
+    kickoffPasserSlot: 0,
+    kickoffSeq: null,
     botRerollDone: [false, false],
     kickoffDeadline: 0,
     kickoffStart: 0,
@@ -347,6 +350,7 @@ function clearMoveAimState(team) {
 function beginTurn(team) {
   state.currentTeam = team;
   state.turnSerial++;
+  state.kickoffSeq = null;
   state.activeSlot = firstConnectedSlot(team);
   const near = nearestPlayer(team);
   state.selectedBySlot[team] = [near, near];
@@ -378,19 +382,55 @@ function enterKickoffPhase(team) {
   message(teams[team].name + ' kicks off — position around the centre circle');
 }
 
+function startKickoffSequence(team) {
+  const slot = firstConnectedSlot(team);
+  let idx = remoteSlots[team][slot] ? state.selectedBySlot[team][slot] : nearestPlayer(team);
+  if (idx == null || idx < 0 || idx > 4) idx = nearestPlayer(team);
+  const passer = teams[team].players[idx];
+  passer.x = W / 2; passer.y = H / 2;
+  // opponents inside the centre circle are pushed out to its edge
+  const opp = 1 - team;
+  teams[opp].players.forEach(p => {
+    let dx = p.x - W / 2, dy = p.y - H / 2;
+    let d = Math.hypot(dx, dy);
+    if (d >= 70) return;
+    if (d < 1) { dx = opp === 0 ? -1 : 1; dy = 0; d = 1; }
+    p.x = clamp(W / 2 + dx / d * 70, PLAYER_R, W - PLAYER_R);
+    p.y = clamp(H / 2 + dy / d * 70, PLAYER_R, H - PLAYER_R);
+  });
+  beginTurn(team);
+  state.selectedBySlot[team] = [idx, idx];
+  state.activeSlot = slot;
+  state.isKickoff = true;
+  state.kickoffPasser = idx;
+  state.kickoffPasserSlot = slot;
+  state.kickoffSeq = { team, passer: idx, stage: 'pass' };
+  message(`${teams[team].name} kickoff — Player ${idx + 1} must pass to a teammate`);
+}
+
+function startReceiverTurn(team, receiverIdx) {
+  const passerSlot = state.kickoffPasserSlot || 0;
+  state.kickoffSeq = null;
+  const b = state.ball;
+  b.vx = 0; b.vy = 0; b.vh = 0; b.h = 0;
+  beginTurn(team);
+  state.selectedBySlot[team] = [receiverIdx, receiverIdx];
+  state.activeSlot = passerSlot;
+  state.isKickoff = false;
+  message(`Player ${receiverIdx + 1} controls the kickoff pass`);
+}
+
 function startKickoffKick() {
   const team = state.kickoffTeam;
-  const idx = nearestPlayer(team);
   if (settings.timersEnabled && !state.freeMatch && state.halfDeadline > 0 && state.kickoffStart) {
     state.halfDeadline += Date.now() - state.kickoffStart; // kickoff setup doesn't eat half time
   }
   state.kickoffDeadline = 0;
   state.kickoffReady = [false, false];
-  beginTurn(team); // selects the closest player to the ball for the kickoff team
-  message(teams[team].name + ' kicks off with Player ' + (idx + 1) + ' (closest to centre)');
+  startKickoffSequence(team);
 }
 
-function resetKickoff(team, resetFormation = true, toKickoff = true) {
+function resetKickoff(team, resetFormation = true, mode = 'positioning') {
   if (resetFormation && state.formation) {
     for (let t = 0; t < 2; t++) {
       for (let i = 0; i < 5; i++) {
@@ -402,7 +442,9 @@ function resetKickoff(team, resetFormation = true, toKickoff = true) {
   const b = state.ball;
   b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
   state.isKickoff = true;
-  if (toKickoff && !state.freeMatch) { enterKickoffPhase(team); return; }
+  if (state.freeMatch) { startKickoffSequence(team); return; }
+  if (mode === 'positioning') { enterKickoffPhase(team); return; }
+  if (mode === 'sequence') { startKickoffSequence(team); return; }
   beginTurn(team);
   message(teams[team].name + ' kicks off');
 }
@@ -578,11 +620,19 @@ function stepBall(dt, free = false) {
   const overPlayers = (b.h || 0) > AIR_CLEAR_H;
 
   for (let t = 0; t < 2; t++) {
-    for (const p of teams[t].players) {
+    for (let pi = 0; pi < teams[t].players.length; pi++) {
+      const p = teams[t].players[pi];
       const dx = b.x - p.x, dy = b.y - p.y;
       const d = Math.hypot(dx, dy);
       const minD = PLAYER_R + BALL_R;
       if (!overPlayers && d < minD && d > 0.0001) {
+        if (state.kickoffSeq && state.kickoffSeq.stage === 'pass') {
+          if (t === state.kickoffSeq.team && pi !== state.kickoffSeq.passer) {
+            startReceiverTurn(t, pi);
+            return;
+          }
+          if (t !== state.kickoffSeq.team) state.kickoffSeq = null; // intercepted: sequence dead, play on
+        }
         const nx = dx / d, ny = dy / d;
         b.x = p.x + nx * minD;
         b.y = p.y + ny * minD;
@@ -798,7 +848,7 @@ function update(dt) {
       // The halftime positioning becomes the formation for the rest of the match.
       state.formation = snapshotFormation();
       state.halfDeadline = settings.timersEnabled ? Date.now() + settings.halfDuration * 1000 : 0;
-      resetKickoff(kickoffTeamForHalf(state.half), false, false);
+      resetKickoff(kickoffTeamForHalf(state.half), false, 'sequence');
       message('Half ' + state.half + ' — ' + teams[state.currentTeam].name + ' kicks off');
     }
     return;
@@ -856,6 +906,7 @@ function handleRemote(team, slot, msg) {
       const idx = state.selectedBySlot[actTeam][effSlot];
       if (idx == null) break;
       if (!state.freeMatch && effSlot !== state.activeSlot) { message('Wait for your teammate to move'); break; }
+      if (state.kickoffSeq && state.kickoffSeq.stage === 'pass') { message('Kickoff pass first — no moves before the pass'); break; }
       if (state.movesUsed >= settings.maxMoves) { message('No moves left'); break; }
       if (state.movedPlayers.includes(idx)) {
         message(state.moveOwners[idx] != null && state.moveOwners[idx] !== effSlot
@@ -911,6 +962,8 @@ function handleRemote(team, slot, msg) {
       const actTeam = warmup ? team : effectiveTeam(team);
       if (!warmup && (state.phase !== 'turn' || state.currentTeam !== actTeam)) break;
       if (state.kicked || state.selectedBySlot[actTeam][effSlot] == null) break;
+      if (state.kickoffSeq && state.kickoffSeq.stage === 'pass' &&
+          state.selectedBySlot[actTeam][effSlot] !== state.kickoffSeq.passer) break;
       if (!playerInRange(actTeam, state.selectedBySlot[actTeam][effSlot])) break;
       const dx = clamp(msg.dx, -1, 1);
       const dy = clamp(msg.dy, -1, 1);
@@ -928,6 +981,11 @@ function handleRemote(team, slot, msg) {
       const mag = Math.hypot(a.dx, a.dy);
       if (mag > 0.08) {
         const idx = a.player;
+        if (state.kickoffSeq && state.kickoffSeq.stage === 'pass') {
+          const attackDir = a.team === 0 ? 1 : -1;
+          if (idx !== state.kickoffSeq.passer) { message('Only the designated kickoff taker can pass'); break; }
+          if ((a.dx / mag) * attackDir > 0.15) { message('Kickoff must pass to a teammate in your own half'); break; }
+        }
         if (playerInRange(a.team, idx)) {
           if (warmup) doKickFree(a.team, idx, a.dx / mag, a.dy / mag, Math.min(mag, 1), !!a.lob);
           else doKick(a.team, idx, a.dx / mag, a.dy / mag, Math.min(mag, 1), !!a.lob);
@@ -1091,7 +1149,7 @@ function boardState() {
       teams[1].players.map(p => ({ x: p.x, y: p.y, wobble: p.wobble, name: p.name, stats: p.stats })),
     ],
     selected: [selOf(0, 0), selOf(1, 0)],
-    selectedSlots: state.selectedBySlot,
+    selectedSlots: state.selectedBySlot.map(slots => slots.slice(0, maxPerTeam())),
     rerollsLeft: state.rerollsLeft,
     pausesLeft: state.pausesLeft,
     aim: aimNow,
@@ -1594,6 +1652,30 @@ function finishBotMove(t, s, rt, nextDelay) {
 function botDecide(t, s, rt, now) {
   const diff = botDifficulty(t, s);
   if (state.kicked) return;
+  // Kickoff touch 1: designated passer passes to the best available teammate
+  if (state.kickoffSeq && state.kickoffSeq.stage === 'pass' && state.kickoffSeq.team === t) {
+    const passerIdx = state.kickoffSeq.passer;
+    const ball = state.ball;
+    let best = null, bestScore = -Infinity;
+    teams[t].players.forEach((p, i) => {
+      if (i === passerIdx) return;
+      const sc = openness(t, p) - Math.hypot(p.x - ball.x, p.y - ball.y) * 0.3;
+      if (sc > bestScore) { bestScore = sc; best = { p, i }; }
+    });
+    if (best) {
+      const blk = laneBlockers(t, ball, best.p);
+      const lob = blk.count > 0;
+      const dist = Math.hypot(best.p.x - ball.x, best.p.y - ball.y);
+      const len = dist || 1;
+      botSend(t, s, { type: 'select', n: passerIdx });
+      botSend(t, s, { type: 'aim', dx: (best.p.x - ball.x) / len, dy: (best.p.y - ball.y) / len, lob });
+      if (state.aims[t][s]) {
+        rt.stage = 'aiming';
+        rt.aimAt = now + (diff === 'hard' ? botRand(220, 380) : botRand(300, 550));
+      }
+      return;
+    }
+  }
   const inRange = teams[t].players.map((_, i) => i).filter(i => playerInRange(t, i));
   // Strategy: if only weak shooters are in range but the best striker can still
   // be moved into range with a move to spare, bring the striker in first.

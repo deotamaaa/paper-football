@@ -51,8 +51,12 @@ First team to 5 goals wins.
    - press **Ready** to early-start (match starts when both Ready).
 3. **Kickoff setup** — coin flip (match start) or conceding team (after goals):
    both teams position around the centre circle (own half), press Ready or wait
-   out the kickoff timer; the kickoff team's closest player to the ball then
-   takes the first kick.
+   out the kickoff timer. The kickoff team designates its taker by selection
+   (fallback closest); at the start the taker snaps to the centre spot and
+   opponents are pushed outside the circle. Touch 1 must be a pass to a
+   teammate in their own half (no moves before it, no direct shot); the first
+   teammate touch freezes the ball and that receiver gets a normal turn —
+   an opponent touch kills the sequence and play continues normally.
 4. **Turns** — teams alternate. One turn = up to 2 moves + 1 kick. In **2v2**
    mode each team has two phones sharing the turn window: each phone keeps its
    own selection, but moves are **sequential** — only the active teammate

@@ -41,6 +41,7 @@ const pbtns = Array.from(document.querySelectorAll('.pbtn'));
 const MW = 1000, MH = 640;
 
 let team = 0;
+let mySlot = 0;
 let otherName = 'Team B';
 let nameTouched = false;
 let userNameTouched = false;
@@ -119,6 +120,7 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.type === 'welcome') {
       team = m.team;
+      mySlot = m.slot || 0;
       otherName = team === 0 ? 'Team B' : 'Team A';
       document.body.classList.remove('team0', 'team1');
       document.body.classList.add('team' + team);
@@ -172,11 +174,13 @@ function renderPlayerList(s) {
     if (users.length) {
       html += `<div class="plUsers">${users.map(u => escHtml(u.name || ('P' + (u.slot + 1)))).join(' · ')}</div>`;
     }
-    const selList = (s.selectedSlots && s.selectedSlots[t]) || [s.selected ? s.selected[t] : -1];
+    const ownSel = (s.selectedSlots && s.selectedSlots[t] && s.selectedSlots[t][mySlot] != null)
+      ? s.selectedSlots[t][mySlot]
+      : (s.selected ? s.selected[t] : curSelected);
     s.players[t].forEach((p, i) => {
       const nm = p.name || ('P' + (i + 1));
       const st = p.stats;
-      html += `<div class="plRow${selList.includes(i) ? ' sel' : ''}" style="--c:${color}">`
+      html += `<div class="plRow${i === ownSel ? ' sel' : ''}" style="--c:${color}">`
         + `<span class="plDot"></span><span class="plName">${i + 1}. ${escHtml(nm)}</span>`
         + `<span class="plStar">${starStr(st)}</span></div>`
         + `<div class="plStats">PWR ${st.power} · SPD ${st.speed} · ACC ${st.accuracy} · TGH ${st.toughness}</div>`;
@@ -342,7 +346,7 @@ function onStatus(s) {
     turnText = `Reposition${s.halftimeReady ? ' · ready ✓' : ''}`;
     rem = s.halftimeMs; total = s.halftimeMs + 1; showTimer = true;
   } else if (s.phase === 'kickoff') {
-    turnText = `Kickoff setup — ${s.names[s.kickoffTeam]} to start${s.kickoffReady ? ' · ready ✓' : ''}`;
+    turnText = `Kickoff setup — ${s.names[s.kickoffTeam]} to start · tap your taker${s.kickoffReady ? ' · ready ✓' : ''}`;
     rem = s.kickoffMs; total = s.kickoffTotal || 1; showTimer = true;
   } else if (s.phase === 'simulate') {
     turnText = s.freeMatch ? 'FREE MATCH …' : '…';

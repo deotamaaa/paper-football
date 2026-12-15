@@ -345,7 +345,7 @@ function updateHud(s) {
   }
   else if (s.phase === 'kickoff') {
     const kr = s.kickoffReady || [false, false];
-    turn = `Kickoff setup${timersOff ? '' : ` · ${Math.ceil(s.kickoffMs / 1000)}s`} · ${s.names[s.kickoffTeam]} to kick off · ${s.names[0]} ${kr[0] ? '✓' : '…'} / ${s.names[1]} ${kr[1] ? '✓' : '…'}`;
+    turn = `Kickoff setup${timersOff ? '' : ` · ${Math.ceil(s.kickoffMs / 1000)}s`} · ${s.names[s.kickoffTeam]} to kick off · tap your taker · ${s.names[0]} ${kr[0] ? '✓' : '…'} / ${s.names[1]} ${kr[1] ? '✓' : '…'}`;
   }
   else if (s.phase === 'gameover') turn = 'Full time';
   elTurn.textContent = turn;
