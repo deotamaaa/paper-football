@@ -92,6 +92,10 @@
     background: #1f2f3b; border: 1px solid #55677a; border-radius: 6px; padding: 5px 8px; text-align: center;
   }
   #settingsPanel input[type="color"] { width: 64px; height: 34px; padding: 2px; cursor: pointer; }
+  #settingsPanel select {
+    width: 170px; font: inherit; font-size: 14px; color: #fff;
+    background: #1f2f3b; border: 1px solid #55677a; border-radius: 6px; padding: 5px 8px; cursor: pointer;
+  }
   #btnSaveSettings { margin-top: 10px; background: #b8860b; border: 1px solid #e6b422; }
   #btnView { background: #6a4c93; border-color: #9b7bd0; }
   #btnFree { background: #7a5c1e; border-color: #d9a441; }
@@ -202,6 +206,7 @@
     <div class="srow"><label>Half duration (m:ss)</label><input id="setHalf" type="text" inputmode="numeric" placeholder="1:30"></div>
     <div class="srow"><label>Halves</label><input id="setHalves" type="number" min="1" max="10"></div>
     <div class="srow"><label>Goals to win</label><input id="setWinScore" type="number" min="1" max="99"></div>
+    <div class="srow"><label>Match mode</label><select id="setMode"><option value="1v1">1v1 — 2 phones</option><option value="2v2">2v2 — 4 phones</option></select></div>
     <div class="srow"><label>Halftime reposition (m:ss)</label><input id="setHalftime" type="text" inputmode="numeric" placeholder="1:00"></div>
     <div class="srow"><label>Pause duration (m:ss)</label><input id="setPauseTime" type="text" inputmode="numeric" placeholder="0:30"></div>
     <div class="srow"><label>Pauses per team</label><input id="setPauses" type="number" min="0" max="10"></div>

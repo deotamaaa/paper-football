@@ -409,16 +409,22 @@ function arrowGeometry(len) {
 }
 
 // client-side copy of the server ball physics (ignores accuracy wobble + players)
-function predictPath(p, dirx, diry, power, stats) {
+function predictPath(p, dirx, diry, power, stats, lob = false) {
   const maxPower = stats.power >= 90 ? 1 : stats.power / 100;
-  const speed = Math.min(power, maxPower) * MAX_SPEED;
+  const eff = Math.min(power, maxPower);
+  const speed = eff * MAX_SPEED * (lob ? 0.72 : 1);
   const d = PLAYER_R + BALL_R + 2;
   let x = p.x + dirx * d, y = p.y + diry * d, vx = dirx * speed, vy = diry * speed;
+  let h = 0, vh = lob ? eff * 520 : 0;
   const pts = [];
   const dt = 1 / 60, mTop = H / 2 - GOAL_HALF, mBot = H / 2 + GOAL_HALF;
-  for (let step = 0; step < 420 && pts.length < MAX_DOTS; step++) {
-    const damp = Math.exp(-FRICTION * dt);
+  for (let step = 0; step < 600 && pts.length < MAX_DOTS; step++) {
+    const damp = Math.exp(-((h > 0.01) ? 0.55 : FRICTION) * dt);
     vx *= damp; vy *= damp; x += vx * dt; y += vy * dt;
+    if (h > 0 || vh > 0) {
+      vh -= 900 * dt; h += vh * dt;
+      if (h <= 0) { h = 0; vh = (Math.abs(vh) > 70) ? -vh * 0.42 : 0; }
+    }
     let goal = false;
     if (x < BALL_R) {
       if (y > mTop + BALL_R && y < mBot - BALL_R) goal = true;
@@ -429,8 +435,8 @@ function predictPath(p, dirx, diry, power, stats) {
     }
     if (y < BALL_R) { y = BALL_R; vy = -vy * WALL_BOUNCE; }
     else if (y > H - BALL_R) { y = H - BALL_R; vy = -vy * WALL_BOUNCE; }
-    if (step % 3 === 0 || goal) pts.push([x, y]);
-    if (goal || Math.hypot(vx, vy) < STOP_SPEED) break;
+    if (step % 3 === 0 || goal) pts.push([x, y, h]);
+    if (goal || (h <= 0.01 && Math.hypot(vx, vy) < STOP_SPEED)) break;
   }
   return pts;
 }
@@ -625,9 +631,10 @@ function orbitPose() {
 }
 
 function isSelected(s, t, i) {
-  if (s.phase === 'setup' || s.phase === 'halftime') return s.selected[t] === i;
-  if (s.phase === 'paused') return s.pausedBy === t && s.selected[t] === i;
-  if (s.phase === 'turn') return s.currentTeam === t && s.selected[t] === i;
+  const list = (s.selectedSlots && s.selectedSlots[t]) || [s.selected[t]];
+  if (s.phase === 'setup' || s.phase === 'halftime') return list.includes(i);
+  if (s.phase === 'paused') return s.pausedBy === t && list.includes(i);
+  if (s.phase === 'turn') return s.currentTeam === t && list.includes(i);
   return false;
 }
 
@@ -656,7 +663,7 @@ function cameraTargets(now, dt) {
     ];
   }
   if (s.phase === 'turn' && now >= overheadHoldUntil) {
-    const t = s.currentTeam, i = s.selected[t];
+    const t = s.currentTeam, i = (s.aim && s.aim.team === t) ? s.aim.player : s.selected[t];
     const pl = players[t][i];
     if (pl && pl.cur) {
       let tdx, tdy;
@@ -748,7 +755,7 @@ function updateBall(dt) {
     _rollQ.setFromAxisAngle(new THREE.Vector3(dz / dist, 0, -dx / dist), dist / BALL_WR);
     ball.mesh.quaternion.premultiply(_rollQ);
   }
-  ball.mesh.position.set(wx(ball.cur.x), BALL_WR * 0.9, wz(ball.cur.y));
+  ball.mesh.position.set(wx(ball.cur.x), BALL_WR * 0.9 + (s.ball.h || 0) * S, wz(ball.cur.y));
 }
 
 function updateIndicators() {
@@ -781,13 +788,13 @@ function updateIndicators() {
     aimMesh.rotation.y = yawOf(dx, dy);
     aimMat.color.setHSL(0.33 * (1 - a.power), 0.75, 0.42);
     aimMesh.visible = true;
-    pctEl.textContent = Math.round(a.power * 100) + '%';
+    pctEl.textContent = (a.lob ? 'LOB ' : '') + Math.round(a.power * 100) + '%';
     pctLabel.position.set(wx(pl.cur.x) + dx * (start + len), 1.2, wz(pl.cur.y) + dy * (start + len));
     pctLabel.visible = true;
 
-    const pts = predictPath(pl.cur, dx, dy, a.power, s.players[a.team][a.player].stats);
+    const pts = predictPath(pl.cur, dx, dy, a.power, s.players[a.team][a.player].stats, !!a.lob);
     for (let k = 0; k < pts.length; k++) {
-      _m4.makeTranslation(wx(pts[k][0]), 0, wz(pts[k][1]));
+      _m4.makeTranslation(wx(pts[k][0]), (pts[k][2] || 0) * S, wz(pts[k][1]));
       dots.setMatrixAt(k, _m4);
     }
     dots.count = pts.length;

@@ -39,6 +39,9 @@ const KNOCKBACK = 55;
 const TACKLE_COOLDOWN = 500;
 const ACC_ERR = 0.12;
 const REROLLS = 3;
+const GRAVITY = 900;          // px/s^2 for lob shots
+const LOB_VY = 520;           // upward velocity at full lob power
+const AIR_CLEAR_H = 34;       // above this height the ball flies over players
 
 // ---------------- adjustable settings ----------------
 const settings = {
@@ -51,6 +54,7 @@ const settings = {
   pauseTime: 30,      // seconds per timeout/pause
   pauses: 2,          // timeouts per team per match
   winScore: 3,        // goals needed to win the match
+  mode: '1v1',        // '1v1' (1 phone/team) | '2v2' (2 phones/team, shared turn)
   statMin: 35,        // base stat every player starts from
   statMax: 100,
   statTotalMin: 240,
@@ -88,8 +92,13 @@ const teams = [
 ];
 
 let state = newState();
-let connected = [false, false];
+let remoteSlots = [[], []]; // per team: ws per controller slot (null once disconnected)
 let qrDataUrl = null;
+
+function maxPerTeam() { return settings.mode === '2v2' ? 2 : 1; }
+function teamRemoteCount(t) { return remoteSlots[t].filter(Boolean).length; }
+function allTeamsConnected() { return [0, 1].every(t => teamRemoteCount(t) >= maxPerTeam()); }
+function selOf(team, slot) { return state.selectedBySlot[team][slot === 1 ? 1 : 0]; }
 
 function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
 
@@ -171,7 +180,7 @@ function newState() {
     half: 1,
     halfDeadline: 0,
     firstKickoffTeam: 0,
-    selected: [0, 0],
+    selectedBySlot: [[0, 0], [0, 0]], // [team][controller slot] -> player index
     ready: [false, false],
     rerollsLeft: [REROLLS, REROLLS],
     pausesLeft: [settings.pauses, settings.pauses],
@@ -181,14 +190,15 @@ function newState() {
     halftimeDeadline: 0,
     halftimeReady: [false, false],
     freeMatch: false,
-    joy: [null, null],         // left joystick (move) per team
-    aim: null,                 // live aim preview {team,player,dx,dy,power}
+    joyBySlot: [[null, null], [null, null]],      // move joystick per team/slot
+    aims: [[null, null], [null, null]],           // aim preview per team/slot {team,slot,player,dx,dy,power,lob}
     kicked: false,
     movesUsed: 0,
     movedPlayers: [],
+    moveOwners: [null, null, null, null, null],   // per player index: slot that claimed/moved it this turn
     moveHistory: [],
-    moveStart: null,
-    moveRadius: 0,
+    moveStarts: [[null, null], [null, null]],     // move-drag origin per team/slot
+    moveRadii: [[0, 0], [0, 0]],
     isKickoff: true,
     formation: null,
     turnDeadline: 0,
@@ -198,7 +208,7 @@ function newState() {
     tackleCooldown: 0,
     message: '',
     messageUntil: 0,
-    ball: { x: W / 2, y: H / 2, vx: 0, vy: 0, angle: 0, spin: 0 },
+    ball: { x: W / 2, y: H / 2, vx: 0, vy: 0, angle: 0, spin: 0, h: 0, vh: 0 },
   };
   placeDefaultFormation();
   return s;
@@ -267,16 +277,28 @@ function kickoffTeamForHalf(h) {
   return h % 2 === 1 ? state.firstKickoffTeam : 1 - state.firstKickoffTeam;
 }
 
+function clearMoveAimState(team) {
+  if (team == null) {
+    state.moveStarts = [[null, null], [null, null]];
+    state.moveRadii = [[0, 0], [0, 0]];
+    state.aims = [[null, null], [null, null]];
+  } else {
+    state.moveStarts[team] = [null, null];
+    state.moveRadii[team] = [0, 0];
+    state.aims[team] = [null, null];
+  }
+}
+
 function beginTurn(team) {
   state.currentTeam = team;
-  state.selected[team] = nearestPlayer(team);
+  const near = nearestPlayer(team);
+  state.selectedBySlot[team] = [near, near];
   state.kicked = false;
   state.movesUsed = 0;
   state.movedPlayers = [];
+  state.moveOwners = [null, null, null, null, null];
   state.moveHistory = [];
-  state.moveStart = null;
-  state.moveRadius = 0;
-  state.aim = null;
+  clearMoveAimState();
   state.turnDeadline = Date.now() + settings.turnTime * 1000;
   state.phase = 'turn';
 }
@@ -296,7 +318,7 @@ function resetKickoff(team, resetFormation = true) {
     }
   }
   const b = state.ball;
-  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0;
+  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
   state.isKickoff = true;
   beginTurn(team);
   message(teams[team].name + ' kicks off');
@@ -312,7 +334,7 @@ function startMatch() {
     teams[1].players.map(p => ({ x: p.x, y: p.y })),
   ];
   const b = state.ball;
-  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0;
+  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
   state.isKickoff = true;
   beginTurn(t);
   message(teams[t].name + ' won the coin flip — kicks off');
@@ -334,16 +356,15 @@ function beginFreeMatch() {
   state.rerollsLeft = [REROLLS, REROLLS];
   state.pausesLeft = [settings.pauses, settings.pauses];
   state.ready = [true, true];
-  state.joy = [null, null];
-  state.aim = null;
-  state.moveStart = null;
-  state.moveRadius = 0;
+  state.joyBySlot = [[null, null], [null, null]];
+  state.moveOwners = [null, null, null, null, null];
+  clearMoveAimState();
   state.formation = [
     teams[0].players.map(p => ({ x: p.x, y: p.y })),
     teams[1].players.map(p => ({ x: p.x, y: p.y })),
   ];
   const b = state.ball;
-  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0;
+  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
   state.isKickoff = true;
   beginTurn(t);
   message('Free match (test) — timers off, one phone drives both teams');
@@ -377,9 +398,7 @@ function resumePlay() {
   state.halfDeadline += paused;
   state.phase = 'turn';
   state.pausedTeam = null;
-  state.moveStart = null;
-  state.moveRadius = 0;
-  state.aim = null;
+  clearMoveAimState();
 }
 
 function scoreGoal(teamId) {
@@ -387,16 +406,16 @@ function scoreGoal(teamId) {
   state.lastGoalTeam = teamId;
   state.phase = 'goal';
   state.goalTimer = 2.0;
-  state.ball.vx = 0; state.ball.vy = 0; state.ball.spin = 0;
+  state.ball.vx = 0; state.ball.vy = 0; state.ball.spin = 0; state.ball.vh = 0;
   message(teams[teamId].name + ' scores!');
 }
 
-function doKick(team, idx, dx, dy, power) {
+function doKick(team, idx, dx, dy, power, lob = false) {
   const pl = teams[team].players[idx];
   const st = pl.stats;
   const maxPower = st.power >= 90 ? 1.0 : st.power / 100;
   const effPower = Math.min(power, maxPower);
-  const speed = effPower * MAX_SPEED;
+  const speed = effPower * MAX_SPEED * (lob ? 0.72 : 1);
   const maxErr = (100 - st.accuracy) * ACC_ERR * (Math.PI / 180);
   const ang = (Math.random() * 2 - 1) * maxErr;
   const cos = Math.cos(ang), sin = Math.sin(ang);
@@ -410,8 +429,10 @@ function doKick(team, idx, dx, dy, power) {
   b.vy = rdy * speed;
   b.angle = Math.atan2(rdy, rdx);
   b.spin = 0;
+  b.h = 0;
+  b.vh = lob ? effPower * LOB_VY : 0;
   state.kicked = true;
-  state.aim = null;
+  clearMoveAimState();
   state.restTimer = 0;
   state.phase = 'simulate';
 }
@@ -419,7 +440,8 @@ function doKick(team, idx, dx, dy, power) {
 // ---------------- physics ----------------
 function stepBall(dt) {
   const b = state.ball;
-  const damp = Math.exp(-FRICTION * dt);
+  const airborne = (b.h || 0) > 0.01;
+  const damp = Math.exp(-(airborne ? 0.55 : FRICTION) * dt);
   b.vx *= damp;
   b.vy *= damp;
   b.x += b.vx * dt;
@@ -427,12 +449,24 @@ function stepBall(dt) {
   b.angle += b.spin * dt;
   b.spin *= Math.exp(-1.6 * dt);
 
+  // lob flight: gravity + ground bounce
+  if ((b.h || 0) > 0 || (b.vh || 0) > 0) {
+    b.vh -= GRAVITY * dt;
+    b.h += b.vh * dt;
+    if (b.h <= 0) {
+      b.h = 0;
+      if (Math.abs(b.vh) > 70) b.vh = -b.vh * 0.42;
+      else b.vh = 0;
+    }
+  }
+  const overPlayers = (b.h || 0) > AIR_CLEAR_H;
+
   for (let t = 0; t < 2; t++) {
     for (const p of teams[t].players) {
       const dx = b.x - p.x, dy = b.y - p.y;
       const d = Math.hypot(dx, dy);
       const minD = PLAYER_R + BALL_R;
-      if (d < minD && d > 0.0001) {
+      if (!overPlayers && d < minD && d > 0.0001) {
         const nx = dx / d, ny = dy / d;
         b.x = p.x + nx * minD;
         b.y = p.y + ny * minD;
@@ -460,7 +494,9 @@ function stepBall(dt) {
   else if (b.y > H - BALL_R) { b.y = H - BALL_R; b.vy = -b.vy * WALL_BOUNCE; b.spin += b.vx * 0.02; }
 
   const speed = Math.hypot(b.vx, b.vy);
-  if (speed < STOP_SPEED) {
+  if ((b.h || 0) > 0.01) {
+    state.restTimer = 0;
+  } else if (speed < STOP_SPEED) {
     b.vx = 0; b.vy = 0;
     state.restTimer += dt;
     if (state.restTimer > 0.12) nextTurn();
@@ -472,60 +508,68 @@ function stepBall(dt) {
 // ---------------- movement ----------------
 function applySetupMovement(dt) {
   for (let t = 0; t < 2; t++) {
-    const j = state.joy[t];
-    if (!j) continue;
-    const i = state.selected[t];
-    if (i == null) continue;
-    const p = teams[t].players[i];
-    let nx = p.x + j.dx * MOVE_SPEED * dt;
-    let ny = p.y + j.dy * MOVE_SPEED * dt;
-    nx = clamp(nx, PLAYER_R, W - PLAYER_R);
-    ny = clamp(ny, PLAYER_R, H - PLAYER_R);
-    if (t === 0) nx = Math.min(nx, W / 2); else nx = Math.max(nx, W / 2);
-    if (inGoalLane(nx, ny)) { warnGoalLane(); continue; }
-    const ox = p.x, oy = p.y;
-    p.x = nx; p.y = ny;
-    if (overlapsAny(t, i, false)) { p.x = ox; p.y = oy; }
+    for (let slot = 0; slot < 2; slot++) {
+      const j = state.joyBySlot[t][slot];
+      if (!j) continue;
+      const i = state.selectedBySlot[t][slot];
+      if (i == null) continue;
+      const p = teams[t].players[i];
+      let nx = p.x + j.dx * MOVE_SPEED * dt;
+      let ny = p.y + j.dy * MOVE_SPEED * dt;
+      nx = clamp(nx, PLAYER_R, W - PLAYER_R);
+      ny = clamp(ny, PLAYER_R, H - PLAYER_R);
+      if (t === 0) nx = Math.min(nx, W / 2); else nx = Math.max(nx, W / 2);
+      if (inGoalLane(nx, ny)) { warnGoalLane(); continue; }
+      const ox = p.x, oy = p.y;
+      p.x = nx; p.y = ny;
+      if (overlapsAny(t, i, false)) { p.x = ox; p.y = oy; }
+    }
   }
 }
 
 function applyFreeMovement(dt, team) {
-  const j = state.joy[team];
-  if (!j) return;
-  const i = state.selected[team];
-  if (i == null) return;
-  const p = teams[team].players[i];
-  let nx = p.x + j.dx * MOVE_SPEED * dt;
-  let ny = p.y + j.dy * MOVE_SPEED * dt;
-  nx = clamp(nx, PLAYER_R, W - PLAYER_R);
-  ny = clamp(ny, PLAYER_R, H - PLAYER_R);
-  if (inGoalLane(nx, ny)) { warnGoalLane(); return; }
-  const ox = p.x, oy = p.y;
-  p.x = nx; p.y = ny;
-  if (overlapsAny(team, i, false)) { p.x = ox; p.y = oy; }
+  for (let slot = 0; slot < 2; slot++) {
+    const j = state.joyBySlot[team][slot];
+    if (!j) continue;
+    const i = state.selectedBySlot[team][slot];
+    if (i == null) continue;
+    const p = teams[team].players[i];
+    let nx = p.x + j.dx * MOVE_SPEED * dt;
+    let ny = p.y + j.dy * MOVE_SPEED * dt;
+    nx = clamp(nx, PLAYER_R, W - PLAYER_R);
+    ny = clamp(ny, PLAYER_R, H - PLAYER_R);
+    if (inGoalLane(nx, ny)) { warnGoalLane(); continue; }
+    const ox = p.x, oy = p.y;
+    p.x = nx; p.y = ny;
+    if (overlapsAny(team, i, false)) { p.x = ox; p.y = oy; }
+  }
 }
 
 function applyTurnMovement(dt) {
-  if (!state.moveStart) return;
-  const j = state.joy[state.currentTeam];
-  if (!j) return;
-  const i = state.selected[state.currentTeam];
-  if (i == null) return;
-  const p = teams[state.currentTeam].players[i];
-  let nx = p.x + j.dx * MOVE_SPEED * dt;
-  let ny = p.y + j.dy * MOVE_SPEED * dt;
-  if (state.moveStart && !state.isKickoff) {
-    const sp = p.stats.speed;
-    const radius = MOVE_RADIUS * (sp >= 90 ? 1.0 : Math.max(0.3, sp / 100));
-    const dx = nx - state.moveStart.x, dy = ny - state.moveStart.y;
-    const d = Math.hypot(dx, dy);
-    if (d > radius) { nx = state.moveStart.x + dx / d * radius; ny = state.moveStart.y + dy / d * radius; }
+  const t = state.currentTeam;
+  for (let slot = 0; slot < 2; slot++) {
+    const start = state.moveStarts[t][slot];
+    if (!start) continue;
+    const j = state.joyBySlot[t][slot];
+    if (!j) continue;
+    const i = state.selectedBySlot[t][slot];
+    if (i == null) continue;
+    const p = teams[t].players[i];
+    let nx = p.x + j.dx * MOVE_SPEED * dt;
+    let ny = p.y + j.dy * MOVE_SPEED * dt;
+    if (!state.isKickoff) {
+      const sp = p.stats.speed;
+      const radius = MOVE_RADIUS * (sp >= 90 ? 1.0 : Math.max(0.3, sp / 100));
+      const dx = nx - start.x, dy = ny - start.y;
+      const d = Math.hypot(dx, dy);
+      if (d > radius) { nx = start.x + dx / d * radius; ny = start.y + dy / d * radius; }
+    }
+    nx = clamp(nx, PLAYER_R, W - PLAYER_R);
+    ny = clamp(ny, PLAYER_R, H - PLAYER_R);
+    const ox = p.x, oy = p.y;
+    p.x = nx; p.y = ny;
+    if (overlapsAny(t, i, true)) { p.x = ox; p.y = oy; }
   }
-  nx = clamp(nx, PLAYER_R, W - PLAYER_R);
-  ny = clamp(ny, PLAYER_R, H - PLAYER_R);
-  const ox = p.x, oy = p.y;
-  p.x = nx; p.y = ny;
-  if (overlapsAny(state.currentTeam, i, true)) { p.x = ox; p.y = oy; }
 }
 
 function applyTackles(now) {
@@ -564,7 +608,7 @@ function update(dt) {
 
   if (state.phase === 'setup') {
     applySetupMovement(dt);
-    const allConnected = connected[0] && connected[1];
+    const allConnected = allTeamsConnected();
     if (settings.timersEnabled && allConnected && state.setupDeadline === 0) state.setupDeadline = Date.now() + settings.setupTime * 1000;
     if (!allConnected) state.setupDeadline = 0;
     if (state.ready[0] && state.ready[1]) startMatch();
@@ -609,7 +653,8 @@ function update(dt) {
 }
 
 // ---------------- remote input ----------------
-function handleRemote(team, msg) {
+function handleRemote(team, slot, msg) {
+  const effSlot = slot === 1 ? 1 : 0;
   switch (msg.type) {
     case 'name': {
       const name = String(msg.name || '').trim().slice(0, 14);
@@ -631,77 +676,92 @@ function handleRemote(team, msg) {
     }
     case 'select': {
       const selTeam = effectiveTeam(team);
-      if (state.phase === 'turn' && selTeam === state.currentTeam && state.moveStart && state.selected[selTeam] != null) {
-        const p = teams[selTeam].players[state.selected[selTeam]];
-        p.x = state.moveStart.x; p.y = state.moveStart.y;
-        state.moveStart = null; state.moveRadius = 0;
+      const start = state.moveStarts[selTeam][effSlot];
+      if (state.phase === 'turn' && selTeam === state.currentTeam && start && state.selectedBySlot[selTeam][effSlot] != null) {
+        const curIdx = state.selectedBySlot[selTeam][effSlot];
+        const p = teams[selTeam].players[curIdx];
+        p.x = start.x; p.y = start.y;
+        if (state.moveOwners[curIdx] === effSlot) state.moveOwners[curIdx] = null;
+        state.moveStarts[selTeam][effSlot] = null; state.moveRadii[selTeam][effSlot] = 0;
       }
       const n = clamp(Math.floor(msg.n) || 0, 0, 4);
-      state.selected[selTeam] = n;
-      state.aim = null;
+      state.selectedBySlot[selTeam][effSlot] = n;
+      state.aims[selTeam][effSlot] = null;
       break;
     }
     case 'joyStart': {
       const actTeam = effectiveTeam(team);
       if (state.phase !== 'turn' || state.currentTeam !== actTeam) break;
-      const idx = state.selected[actTeam];
+      const idx = state.selectedBySlot[actTeam][effSlot];
       if (idx == null) break;
       if (state.movesUsed >= settings.maxMoves) { message('No moves left'); break; }
-      if (state.movedPlayers.includes(idx)) { message('That player already moved'); break; }
+      if (state.movedPlayers.includes(idx)) {
+        message(state.moveOwners[idx] != null && state.moveOwners[idx] !== effSlot
+          ? 'Player ' + (idx + 1) + ' already handled by your teammate'
+          : 'That player already moved');
+        break;
+      }
+      if (state.moveOwners[idx] != null && state.moveOwners[idx] !== effSlot) {
+        message('Player ' + (idx + 1) + ' is being moved by your teammate'); break;
+      }
       const p = teams[actTeam].players[idx];
-      state.moveStart = { x: p.x, y: p.y };
+      state.moveOwners[idx] = effSlot; // claim: the other teammate can't move this player now
+      state.moveStarts[actTeam][effSlot] = { x: p.x, y: p.y };
       const sp = p.stats.speed;
-      state.moveRadius = MOVE_RADIUS * (sp >= 90 ? 1.0 : Math.max(0.3, sp / 100));
+      state.moveRadii[actTeam][effSlot] = MOVE_RADIUS * (sp >= 90 ? 1.0 : Math.max(0.3, sp / 100));
+      state.aims[actTeam][effSlot] = null;
       break;
     }
     case 'joy': {
       const dx = clamp(msg.dx, -1, 1);
       const dy = clamp(msg.dy, -1, 1);
-      state.joy[effectiveTeam(team)] = { dx, dy };
+      state.joyBySlot[effectiveTeam(team)][effSlot] = { dx, dy };
       break;
     }
     case 'joyRelease': {
       const actTeam = effectiveTeam(team);
-      state.joy[actTeam] = null;
-      if (team !== actTeam) state.joy[team] = null;
-      if (state.phase === 'turn' && state.currentTeam === actTeam && state.moveStart) {
-        const idx = state.selected[actTeam];
+      state.joyBySlot[actTeam][effSlot] = null;
+      if (team !== actTeam) state.joyBySlot[team][effSlot] = null;
+      const start = state.moveStarts[actTeam][effSlot];
+      if (state.phase === 'turn' && state.currentTeam === actTeam && start) {
+        const idx = state.selectedBySlot[actTeam][effSlot];
         if (idx != null) {
           const p = teams[actTeam].players[idx];
-          const dist = Math.hypot(p.x - state.moveStart.x, p.y - state.moveStart.y);
+          const dist = Math.hypot(p.x - start.x, p.y - start.y);
           if (dist > 2) {
             state.movesUsed++;
-            state.movedPlayers.push(idx);
-            state.moveHistory.push({ idx, fx: state.moveStart.x, fy: state.moveStart.y });
+            if (!state.movedPlayers.includes(idx)) state.movedPlayers.push(idx);
+            state.moveHistory.push({ team: actTeam, slot: effSlot, idx, fx: start.x, fy: start.y });
           } else {
-            p.x = state.moveStart.x; p.y = state.moveStart.y;
+            p.x = start.x; p.y = start.y;
+            if (state.moveOwners[idx] === effSlot) state.moveOwners[idx] = null;
           }
         }
       }
-      state.moveStart = null; state.moveRadius = 0;
+      state.moveStarts[actTeam][effSlot] = null; state.moveRadii[actTeam][effSlot] = 0;
       break;
     }
     case 'aim': {
       const actTeam = effectiveTeam(team);
       if (state.phase !== 'turn' || state.currentTeam !== actTeam) break;
-      if (state.kicked || state.selected[actTeam] == null) break;
-      if (!playerInRange(actTeam, state.selected[actTeam])) break;
+      if (state.kicked || state.selectedBySlot[actTeam][effSlot] == null) break;
+      if (!playerInRange(actTeam, state.selectedBySlot[actTeam][effSlot])) break;
       const dx = clamp(msg.dx, -1, 1);
       const dy = clamp(msg.dy, -1, 1);
       const mag = Math.hypot(dx, dy);
-      state.aim = { team: actTeam, player: state.selected[actTeam], dx, dy, power: Math.min(mag, 1) };
+      state.aims[actTeam][effSlot] = { team: actTeam, slot: effSlot, player: state.selectedBySlot[actTeam][effSlot], dx, dy, power: Math.min(mag, 1), lob: !!msg.lob };
       break;
     }
     case 'aimRelease': {
       const actTeam = effectiveTeam(team);
-      if (state.phase !== 'turn' || state.currentTeam !== actTeam) { state.aim = null; break; }
-      const a = state.aim;
-      state.aim = null;
+      if (state.phase !== 'turn' || state.currentTeam !== actTeam) { state.aims[actTeam][effSlot] = null; break; }
+      const a = state.aims[actTeam][effSlot];
+      state.aims[actTeam][effSlot] = null;
       if (!a || state.kicked) break;
       const mag = Math.hypot(a.dx, a.dy);
-      if (mag > 0.08 && state.selected[a.team] != null) {
+      if (mag > 0.08) {
         const idx = a.player;
-        if (playerInRange(a.team, idx)) doKick(a.team, idx, a.dx / mag, a.dy / mag, Math.min(mag, 1));
+        if (playerInRange(a.team, idx)) doKick(a.team, idx, a.dx / mag, a.dy / mag, Math.min(mag, 1), !!a.lob);
         else message('Too far from the ball');
       }
       break;
@@ -720,7 +780,7 @@ function handleRemote(team, msg) {
       state.pauseStart = Date.now();
       state.pauseDeadline = Date.now() + settings.pauseTime * 1000;
       state.phase = 'paused';
-      state.aim = null; state.moveStart = null; state.moveRadius = 0; state.joy[actTeam] = null;
+      clearMoveAimState(actTeam); state.joyBySlot[actTeam] = [null, null];
       message(teams[actTeam].name + ' paused — re-strategize');
       break;
     }
@@ -731,22 +791,32 @@ function handleRemote(team, msg) {
     case 'cancel': {
       const actTeam = effectiveTeam(team);
       if (state.phase !== 'turn' || state.currentTeam !== actTeam) break;
-      state.joy[actTeam] = null;
-      if (team !== actTeam) state.joy[team] = null;
-      if (state.moveStart) {
-        const idx = state.selected[actTeam];
+      state.joyBySlot[actTeam][effSlot] = null;
+      if (team !== actTeam) state.joyBySlot[team][effSlot] = null;
+      const start = state.moveStarts[actTeam][effSlot];
+      if (start) {
+        const idx = state.selectedBySlot[actTeam][effSlot];
         if (idx != null) {
-          teams[actTeam].players[idx].x = state.moveStart.x;
-          teams[actTeam].players[idx].y = state.moveStart.y;
+          teams[actTeam].players[idx].x = start.x;
+          teams[actTeam].players[idx].y = start.y;
+          if (state.moveOwners[idx] === effSlot) state.moveOwners[idx] = null;
         }
-        state.moveStart = null; state.moveRadius = 0;
-      } else if (state.moveHistory.length > 0) {
-        const last = state.moveHistory.pop();
-        const p = teams[actTeam].players[last.idx];
-        p.x = last.fx; p.y = last.fy;
-        state.movesUsed--;
-        state.movedPlayers = state.movedPlayers.filter(n => n !== last.idx);
-        message('Move undone');
+        state.moveStarts[actTeam][effSlot] = null; state.moveRadii[actTeam][effSlot] = 0;
+      } else {
+        // undo only this controller's last committed move
+        for (let i = state.moveHistory.length - 1; i >= 0; i--) {
+          const h = state.moveHistory[i];
+          if (h.team === actTeam && h.slot === effSlot) {
+            state.moveHistory.splice(i, 1);
+            const p = teams[actTeam].players[h.idx];
+            p.x = h.fx; p.y = h.fy;
+            state.movesUsed--;
+            state.movedPlayers = state.movedPlayers.filter(n => n !== h.idx);
+            state.moveOwners[h.idx] = null;
+            message('Move undone');
+            break;
+          }
+        }
       }
       break;
     }
@@ -791,6 +861,7 @@ function handleRemote(team, msg) {
       }
       if (typeof s.teamAColor === 'string') applyTeamColor(0, s.teamAColor);
       if (typeof s.teamBColor === 'string') applyTeamColor(1, s.teamBColor);
+      if (s.mode === '1v1' || s.mode === '2v2') settings.mode = s.mode;
       message('Settings saved', 1500);
       break;
     }
@@ -799,6 +870,10 @@ function handleRemote(team, msg) {
 
 // ---------------- outbound snapshots ----------------
 function boardState() {
+  const aimNow = (state.aims[state.currentTeam] || []).find(Boolean) || state.aims[0].find(Boolean) || state.aims[1].find(Boolean) || null;
+  const ms0 = state.moveStarts[state.currentTeam][0], ms1 = state.moveStarts[state.currentTeam][1];
+  const moveNow = (ms0 && !state.isKickoff) ? { x: ms0.x, y: ms0.y, r: state.moveRadii[state.currentTeam][0] }
+    : (ms1 && !state.isKickoff) ? { x: ms1.x, y: ms1.y, r: state.moveRadii[state.currentTeam][1] } : null;
   return {
     type: 'state',
     phase: state.phase,
@@ -816,28 +891,34 @@ function boardState() {
     halftimeMs: state.phase === 'halftime' ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
     timersEnabled: settings.timersEnabled,
     halftimeReady: state.halftimeReady,
-    waiting: state.phase === 'setup' && !(connected[0] && connected[1]),
+    waiting: state.phase === 'setup' && !allTeamsConnected(),
     isKickoff: state.isKickoff,
-    ball: { x: state.ball.x, y: state.ball.y, angle: state.ball.angle },
+    ball: { x: state.ball.x, y: state.ball.y, angle: state.ball.angle, h: state.ball.h || 0 },
     players: [
       teams[0].players.map(p => ({ x: p.x, y: p.y, wobble: p.wobble, name: p.name, stats: p.stats })),
       teams[1].players.map(p => ({ x: p.x, y: p.y, wobble: p.wobble, name: p.name, stats: p.stats })),
     ],
-    selected: state.selected,
+    selected: [selOf(0, 0), selOf(1, 0)],
+    selectedSlots: state.selectedBySlot,
     rerollsLeft: state.rerollsLeft,
     pausesLeft: state.pausesLeft,
-    aim: state.aim,
-    move: (state.moveStart && !state.isKickoff) ? { x: state.moveStart.x, y: state.moveStart.y, r: state.moveRadius } : null,
-    connected,
+    aim: aimNow,
+    aims: state.aims,
+    move: moveNow,
+    connected: [teamRemoteCount(0) > 0, teamRemoteCount(1) > 0],
+    remoteCount: [teamRemoteCount(0), teamRemoteCount(1)],
+    maxPerTeam: maxPerTeam(),
+    mode: settings.mode,
     ready: state.ready,
     settings: { ...settings },
     message: activeMessage(),
   };
 }
 
-function remoteStatus(team) {
+function remoteStatus(team, slot) {
   const effTeam = effectiveTeam(team);
-  const idx = state.selected[effTeam];
+  const effSlot = slot === 1 ? 1 : 0;
+  const idx = selOf(effTeam, effSlot);
   return {
     type: 'status',
     team,
@@ -862,7 +943,10 @@ function remoteStatus(team) {
     halftimeMs: state.phase === 'halftime' ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
     timersEnabled: settings.timersEnabled,
     halftimeReady: state.halftimeReady[team],
-    waiting: state.phase === 'setup' && !(connected[0] && connected[1]),
+    waiting: state.phase === 'setup' && !allTeamsConnected(),
+    slot: effSlot,
+    maxPerTeam: maxPerTeam(),
+    mode: settings.mode,
     score: state.score,
     selected: idx,
     playerNames: teams[team].players.map(p => p.name),
@@ -912,27 +996,34 @@ wss.on('connection', (ws) => {
       if (msg.role === 'board') {
         send(ws, { type: 'hello', roomUrl: ROOM_URL, roomCode: ROOM_CODE, qr: qrDataUrl });
       } else if (msg.role === 'remote') {
-        const team = connected[0] ? (connected[1] ? -1 : 1) : 0;
+        let team = -1, slot = -1;
+        for (let t = 0; t < 2 && team < 0; t++) {
+          if (teamRemoteCount(t) < maxPerTeam()) {
+            team = t;
+            slot = teamRemoteCount(t);
+            while (remoteSlots[t].length <= slot) remoteSlots[t].push(null);
+            remoteSlots[t][slot] = ws;
+          }
+        }
         if (team === -1) { send(ws, { type: 'reject', reason: 'Room full' }); ws.close(); return; }
-        ws.team = team;
-        connected[team] = true;
-        send(ws, { type: 'welcome', team, name: teams[team].name, color: teams[team].color, dark: teams[team].dark, teamColors: teams.map(t => ({ color: t.color, dark: t.dark })) });
+        ws.team = team; ws.slot = slot;
+        send(ws, { type: 'welcome', team, slot, maxPerTeam: maxPerTeam(), mode: settings.mode, name: teams[team].name, color: teams[team].color, dark: teams[team].dark, teamColors: teams.map(t => ({ color: t.color, dark: t.dark })) });
       }
       return;
     }
 
     if (msg.type === 'reset' && ws.role === 'board') { state = newState(); message('New match — place your players'); return; }
-    if ((msg.type === 'setSettings' || msg.type === 'setTeamColor' || msg.type === 'freeMatch') && ws.role === 'board') { handleRemote(-1, msg); return; }
+    if ((msg.type === 'setSettings' || msg.type === 'setTeamColor' || msg.type === 'freeMatch') && ws.role === 'board') { handleRemote(-1, 0, msg); return; }
     if (msg.type === 'camRotate' && ws.role === 'remote') {
       const dx = clamp(+msg.dx || 0, -2, 2), dy = clamp(+msg.dy || 0, -2, 2);
       if (dx || dy) for (const s of sockets) if (s.role === 'board') send(s, { type: 'camRotate', dx, dy });
       return;
     }
-    if (ws.role === 'remote' && ws.team != null) handleRemote(ws.team, msg);
+    if (ws.role === 'remote' && ws.team != null) handleRemote(ws.team, ws.slot, msg);
   });
   ws.on('close', () => {
     sockets.delete(ws);
-    if (ws.role === 'remote' && ws.team != null) connected[ws.team] = false;
+    if (ws.role === 'remote' && ws.team != null && ws.slot != null) remoteSlots[ws.team][ws.slot] = null;
   });
 });
 
@@ -942,7 +1033,7 @@ function broadcast() {
     if (ws.role === 'board') send(ws, bs);
     else if (ws.role === 'remote' && ws.team != null) {
       send(ws, bs);
-      send(ws, remoteStatus(ws.team));
+      send(ws, remoteStatus(ws.team, ws.slot));
     }
   }
 }

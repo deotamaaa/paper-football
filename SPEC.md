@@ -40,7 +40,11 @@ First team to 5 goals wins.
    - **re-roll their roster's stats** up to 3 times,
    - press **Ready** to early-start (match starts when both Ready).
 3. **First kickoff** — coin flip.
-4. **Turns** — teams alternate. One turn = up to 2 moves + 1 kick.
+4. **Turns** — teams alternate. One turn = up to 2 moves + 1 kick. In **2v2**
+   mode each team has two phones sharing the turn window: each phone keeps its
+   own selection, and once a player has been moved (or grabbed) by one teammate
+   in a turn, the other teammate cannot move that player again that turn. Any
+   teammate may shoot with an in-range player.
 5. **Goal** — ball fully crosses the goal line between the posts.
 6. **Win** — reach the goals-to-win target (default 3), or lead at full time.
 7. **Free match (dev test)** — from the board or a phone: skips setup/waiting and
@@ -57,7 +61,11 @@ First team to 5 goals wins.
   - On a **kickoff turn** (match start / after a goal) the move is unrestricted.
 - **Kick (once per turn):**
   - The kicker must be **within kick radius of the ball** (72px).
-  - Drag-to-aim on the phone; aim arrow + power render on the board; release to kick.
+  - Press-drag-release on the phone's circular **LAND** or **LOB** button to aim
+    + power; release kicks. Aim arrow + power render on the board.
+  - **Land shot** stays on the ground. **Lob shot** launches the ball airborne
+    (72% horizontal speed, gravity, bounces on landing) and flies *over* players
+    while above ~34px height.
   - Power is capped by the kicker's **Power** stat; direction wobbles by **Accuracy**.
 - **Cancel / undo:** the Cancel button (a) cancels a live aim, (b) reverts a
   mid-drag move, or (c) **undoes the last committed move** (frees up that move).
@@ -145,8 +153,10 @@ phase1/              # archived single-screen prototype
 ## 8. Remote control layout (each phone)
 
 - **5 numbered buttons (1–5)** — select player (selected one glows on board).
-- **One virtual joystick** — drag = aim + power.
-- **MOVE** / **KICK** / **CANCEL** / **SKIP** (during turn).
+- **MOVE joystick** (left) — drag to slide the selected player.
+- **LAND / LOB round buttons** (right, icons) — press-drag to aim + power, release to shoot.
+- **CAMERA joystick** — rotates/tilts the board's 3D camera.
+- **PAUSE** / **CANCEL** / **SKIP** (during turn).
 - **READY** + **RE-ROLL** + per-player name field (during setup).
 - **Team name** field in the header.
 - Live **turn/setup countdown + progress bar** on the phone.
@@ -209,6 +219,7 @@ can be hidden with the **Rosters** button or `R`.
 | Turn timer | 20s | 10/20/30/off planned |
 | Setup timer | 90s | starts only after both join |
 | Goals to win | 3 | reach this score to win instantly |
+| Match mode | 1v1 | 2v2 = 2 phones/team sharing each turn (move-owner lock per player) |
 | Kick radius | 72px | |
 | Move radius (base) | 95px | scaled by Speed |
 | Max shot speed | 950 px/s | capped by Power |

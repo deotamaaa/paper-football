@@ -45,6 +45,7 @@ const colorInputs = [
   document.getElementById('setTeamColor1'),
 ];
 const timersEnabledInput = document.getElementById('setTimersEnabled');
+const modeInput = document.getElementById('setMode');
 const DURATION_KEYS = new Set(['turnTime', 'setupTime', 'halfDuration', 'halftimeTime', 'pauseTime']);
 
 function fmtMS(sec) {
@@ -163,6 +164,7 @@ btnSaveSettings.addEventListener('click', () => {
     }
   }
   if (timersEnabledInput) s.timersEnabled = timersEnabledInput.checked;
+  if (modeInput) s.mode = modeInput.value;
   s.teamColors = colorInputs.map((inp, i) => inp ? inp.value : TEAMS[i].color);
   sendSettings(s);
 });
@@ -182,6 +184,7 @@ function fillSettings(s) {
     settingInputs[k].value = (DURATION_KEYS.has(k) && typeof s[k] === 'number') ? fmtMS(s[k]) : s[k];
   }
   if (timersEnabledInput && typeof s.timersEnabled === 'boolean') timersEnabledInput.checked = s.timersEnabled;
+  if (modeInput && (s.mode === '1v1' || s.mode === '2v2')) modeInput.value = s.mode;
 }
 
 function fillTeamColors(s) {
@@ -249,8 +252,9 @@ function updateHud(s) {
   syncTeamColors(s);
   elScoreRed.textContent = `${s.names[0]} ${s.score[0]}`;
   elScoreBlue.textContent = `${s.score[1]} ${s.names[1]}`;
-  elName0.textContent = s.names[0];
-  elName1.textContent = s.names[1];
+  const cntTxt = t => (s.remoteCount && s.maxPerTeam > 1) ? ` (${s.remoteCount[t]}/${s.maxPerTeam})` : '';
+  elName0.textContent = s.names[0] + cntTxt(0);
+  elName1.textContent = s.names[1] + cntTxt(1);
 
   if (btnFree) btnFree.textContent = s.freeMatch ? 'Restart free match' : 'Free match';
 
@@ -271,7 +275,10 @@ function updateHud(s) {
   elDot0.className = 'dot red' + (s.connected[0] ? ' on' : '');
   elDot1.className = 'dot blue' + (s.connected[1] ? ' on' : '');
 
-  joinPanel.style.display = (s.connected[0] && s.connected[1]) ? 'none' : 'flex';
+  const roomFull = (s.remoteCount && s.maxPerTeam)
+    ? (s.remoteCount[0] >= s.maxPerTeam && s.remoteCount[1] >= s.maxPerTeam)
+    : (s.connected[0] && s.connected[1]);
+  joinPanel.style.display = roomFull ? 'none' : 'flex';
 
   renderRosters(s);
 }
@@ -377,22 +384,25 @@ function drawGoals() {
 function drawBall() {
   if (!latest || latest.phase === 'setup') return;
   const b = latest.ball;
+  const bh = b.h || 0;
+  const r = BALL_R + Math.min(bh * 0.08, 11);
+  // ground shadow (lighter + offset as the ball rises)
+  ctx.fillStyle = `rgba(0,0,0,${Math.max(0.04, 0.18 - bh * 0.0012)})`;
+  ctx.beginPath(); ctx.arc(b.x + 3 + bh * 0.08, b.y + 4 + bh * 0.05, BALL_R, 0, Math.PI * 2); ctx.fill();
   ctx.save();
-  ctx.translate(b.x, b.y);
-  ctx.fillStyle = 'rgba(0,0,0,0.15)';
-  ctx.beginPath(); ctx.arc(3, 3, BALL_R, 0, Math.PI * 2); ctx.fill();
+  ctx.translate(b.x, b.y - bh * 0.35);
   ctx.fillStyle = '#fbf7ee';
   ctx.strokeStyle = '#b9a98c';
   ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(0, 0, BALL_R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   ctx.rotate(b.angle);
   ctx.strokeStyle = 'rgba(150,130,100,0.5)';
   ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(-BALL_R * 0.72, 0); ctx.lineTo(BALL_R * 0.72, 0); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(0, -BALL_R * 0.72); ctx.lineTo(0, BALL_R * 0.72); ctx.stroke();
-  ctx.beginPath(); ctx.arc(0, 0, BALL_R * 0.5, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-r * 0.72, 0); ctx.lineTo(r * 0.72, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -r * 0.72); ctx.lineTo(0, r * 0.72); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2); ctx.stroke();
   ctx.fillStyle = 'rgba(150,130,100,0.7)';
-  ctx.beginPath(); ctx.arc(BALL_R * 0.5, 0, 2.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(r * 0.5, 0, 2.5, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 }
 
@@ -437,10 +447,11 @@ function drawPlayers() {
   if (!latest) return;
   for (let t = 0; t < 2; t++) {
     for (let i = 0; i < latest.players[t].length; i++) {
+      const selList = (latest.selectedSlots && latest.selectedSlots[t]) || [latest.selected[t]];
       let sel = false;
-      if (latest.phase === 'setup' || latest.phase === 'halftime') sel = (latest.selected[t] === i);
-      else if (latest.phase === 'paused' && latest.pausedBy === t) sel = (latest.selected[t] === i);
-      else if (latest.phase === 'turn') sel = (t === latest.currentTeam && latest.selected[t] === i);
+      if (latest.phase === 'setup' || latest.phase === 'halftime') sel = selList.includes(i);
+      else if (latest.phase === 'paused' && latest.pausedBy === t) sel = selList.includes(i);
+      else if (latest.phase === 'turn') sel = (t === latest.currentTeam && selList.includes(i));
       drawPlayer(latest.players[t][i], TEAMS[t].color, TEAMS[t].dark, i, sel);
     }
   }
@@ -475,7 +486,14 @@ function drawAim() {
   ctx.strokeStyle = 'rgba(60,40,20,0.6)';
   ctx.lineWidth = 2.5;
   ctx.setLineDash([7, 6]);
-  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ax, ay); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(sx, sy);
+  if (a.lob) {
+    const mx = (sx + ax) / 2, my = (sy + ay) / 2 - 30 - power * 70;
+    ctx.quadraticCurveTo(mx, my, ax, ay);
+  } else {
+    ctx.lineTo(ax, ay);
+  }
+  ctx.stroke();
   ctx.setLineDash([]);
   ctx.fillStyle = 'rgba(60,40,20,0.8)';
   ctx.save(); ctx.translate(ax, ay); ctx.rotate(Math.atan2(diry, dirx));
@@ -484,7 +502,7 @@ function drawAim() {
   ctx.fillStyle = '#5b4528';
   ctx.font = 'bold 14px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(Math.round(power * 100) + '%', ax, ay - 12);
+  ctx.fillText((a.lob ? 'LOB ' : '') + Math.round(power * 100) + '%', ax, ay - 12);
 }
 
 function draw() {

@@ -19,8 +19,8 @@ const mirror = document.getElementById('mirror');
 const mctx = mirror.getContext('2d');
 const joyMove = document.getElementById('joyMove');
 const knobMove = document.getElementById('knobMove');
-const joyShoot = document.getElementById('joyShoot');
-const knobShoot = document.getElementById('knobShoot');
+const btnLand = document.getElementById('btnLand');
+const btnLob = document.getElementById('btnLob');
 const joyCam = document.getElementById('joyCam');
 const knobCam = document.getElementById('knobCam');
 const btnPause = document.getElementById('btnPause');
@@ -113,7 +113,7 @@ function connect() {
         document.body.style.setProperty('--accent', m.color);
         if (teamColorInput) teamColorInput.value = m.color;
       }
-      elConn.textContent = `Connected as ${m.name}`;
+      elConn.textContent = `Connected as ${m.name}${m.maxPerTeam > 1 ? ' · P' + ((m.slot || 0) + 1) : ''}`;
       elConn.style.color = m.color;
       if (!nameTouched) syncNameInputs(m.name);
     } else if (m.type === 'reject') {
@@ -164,9 +164,10 @@ function drawMirror(s) {
   for (let t = 0; t < 2; t++) {
     for (let i = 0; i < s.players[t].length; i++) {
       const p = s.players[t][i];
-      const sel = (s.phase === 'turn' && t === s.currentTeam && s.selected[t] === i) ||
-                  (s.phase === 'setup' && s.selected[t] === i) ||
-                  (s.phase === 'halftime' && s.selected[t] === i);
+      const selList = (s.selectedSlots && s.selectedSlots[t]) || [s.selected[t]];
+      const sel = (s.phase === 'turn' && t === s.currentTeam && selList.includes(i)) ||
+                  (s.phase === 'setup' && selList.includes(i)) ||
+                  (s.phase === 'halftime' && selList.includes(i));
       const label = p.name ? p.name : String(i + 1);
       const tw = mctx.measureText(label).width;
       const wp = Math.max(34, tw + 18), hp = 27;
@@ -192,10 +193,14 @@ function drawMirror(s) {
   }
 
   if (s.phase !== 'setup') {
+    const bh = s.ball.h || 0;
+    const br = 9 + Math.min(bh * 0.05, 7);
+    mctx.fillStyle = `rgba(0,0,0,${Math.max(0.05, 0.18 - bh * 0.0012)})`;
+    mctx.beginPath(); mctx.arc(s.ball.x + 2 + bh * 0.05, s.ball.y + 3, 9, 0, Math.PI * 2); mctx.fill();
     mctx.fillStyle = '#fbf7ee';
     mctx.strokeStyle = '#8a7a5c';
     mctx.lineWidth = 1.5;
-    mctx.beginPath(); mctx.arc(s.ball.x, s.ball.y, 9, 0, Math.PI * 2); mctx.fill(); mctx.stroke();
+    mctx.beginPath(); mctx.arc(s.ball.x, s.ball.y - bh * 0.35, br, 0, Math.PI * 2); mctx.fill(); mctx.stroke();
   }
 
   if (s.aim && s.phase === 'turn') {
@@ -317,7 +322,7 @@ function onStatus(s) {
   const moveActive = inTurn || inSetup || inPause || inHalftime;
   joyMove.classList.toggle('disabled', !moveActive);
   const shootActive = inTurn && s.inRange && !s.kicked;
-  joyShoot.classList.toggle('disabled', !shootActive);
+  [btnLand, btnLob].forEach(b => { if (b) b.classList.toggle('disabled', !shootActive); });
 
   // per-player naming (setup only)
   const showNaming = inSetup;
@@ -400,23 +405,39 @@ makeJoystick(joyMove, knobMove,
   moveDrag,
   () => send({ type: 'joyRelease' })
 );
-makeJoystick(joyShoot, knobShoot,
-  (e) => shootDrag(e),
-  shootDrag,
-  () => send({ type: 'aimRelease' })
-);
+// LAND / LOB round buttons: press + drag to aim/power (from the button centre), release to shoot
+function bindShootPad(el, lob) {
+  if (!el) return;
+  let pid = null;
+  const drag = (e) => {
+    const v = joyVector(el, e);
+    send({ type: 'aim', dx: v.dx, dy: v.dy, lob });
+  };
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ }
+    pid = e.pointerId;
+    el.classList.add('active');
+    drag(e);
+  });
+  el.addEventListener('pointermove', (e) => { if (e.pointerId === pid) drag(e); });
+  const end = (e) => {
+    if (e.pointerId !== pid) return;
+    pid = null;
+    el.classList.remove('active');
+    send({ type: 'aimRelease' });
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
+bindShootPad(btnLand, false);
+bindShootPad(btnLob, true);
 
 function moveDrag(e) {
   const v = joyVector(joyMove, e);
   knobMove.style.transform = `translate(calc(-50% + ${v.px}px), calc(-50% + ${v.py}px))`;
   send({ type: 'joy', dx: v.dx, dy: v.dy });
 }
-function shootDrag(e) {
-  const v = joyVector(joyShoot, e);
-  knobShoot.style.transform = `translate(calc(-50% + ${v.px}px), calc(-50% + ${v.py}px))`;
-  send({ type: 'aim', dx: v.dx, dy: v.dy });
-}
-
 // ---- camera joystick: drag to rotate/tilt the board's 3D camera ----
 let camLast = null;
 function camDrag(e) {
