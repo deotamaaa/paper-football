@@ -1,0 +1,284 @@
+'use strict';
+
+/* Board client: renders authoritative state from the server. Display only. */
+
+const W = 1000, H = 640;
+const GOAL_HALF = 80, PLAYER_W = 44, PLAYER_H = 34, PLAYER_R = 20, BALL_R = 13;
+const KICK_RADIUS = 72; // for drawing the kick zone ring (must match server)
+
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+const elQr = document.getElementById('qr');
+const elCode = document.getElementById('code');
+const elUrl = document.getElementById('url');
+const elTurn = document.getElementById('turn');
+const elScoreRed = document.getElementById('scoreRed');
+const elScoreBlue = document.getElementById('scoreBlue');
+const elDot0 = document.getElementById('dot0');
+const elDot1 = document.getElementById('dot1');
+const elName0 = document.getElementById('name0');
+const elName1 = document.getElementById('name1');
+const joinPanel = document.getElementById('join');
+const btnAgain = document.getElementById('btnAgain');
+const rosterEls = [document.getElementById('roster0'), document.getElementById('roster1')];
+
+const TEAMS = [
+  { color: '#e4572e', dark: '#a83a1b' },
+  { color: '#3b7dd8', dark: '#24518f' },
+];
+
+let latest = null;
+let lastRosterSig = null;
+let ws;
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}`);
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', role: 'board' }));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'hello') {
+      if (m.qr) elQr.src = m.qr;
+      elCode.textContent = m.roomCode;
+      elUrl.textContent = m.roomUrl;
+      elUrl.href = m.roomUrl;
+    } else if (m.type === 'state') {
+      latest = m;
+      updateHud(m);
+    }
+  };
+  ws.onclose = () => { elTurn.textContent = 'disconnected — reconnecting…'; setTimeout(connect, 1500); };
+}
+connect();
+
+btnAgain.addEventListener('click', () => ws.send(JSON.stringify({ type: 'reset' })));
+
+function updateHud(s) {
+  elScoreRed.textContent = `${s.names[0]} ${s.score[0]}`;
+  elScoreBlue.textContent = `${s.score[1]} ${s.names[1]}`;
+  elName0.textContent = s.names[0];
+  elName1.textContent = s.names[1];
+
+  if (s.phase === 'setup') elTurn.textContent = s.waiting ? 'Waiting for players…' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`;
+  else if (s.phase === 'turn') elTurn.textContent = `${s.names[s.currentTeam]}'s turn · ${Math.ceil(s.turnMs / 1000)}s`;
+  else if (s.phase === 'simulate') elTurn.textContent = '…';
+  else if (s.phase === 'goal') elTurn.textContent = 'GOAL!';
+  else if (s.phase === 'gameover') elTurn.textContent = 'Game over';
+
+  elDot0.className = 'dot red' + (s.connected[0] ? ' on' : '');
+  elDot1.className = 'dot blue' + (s.connected[1] ? ' on' : '');
+
+  joinPanel.style.display = (s.connected[0] && s.connected[1]) ? 'none' : 'flex';
+
+  renderRosters(s);
+}
+
+// ---------------- roster panels ----------------
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function starRating(st) {
+  const avg = (st.power + st.speed + st.accuracy + st.toughness) / 4;
+  return Math.max(1, Math.min(5, Math.round(avg / 20)));
+}
+
+function starString(n) { return '★'.repeat(n) + '☆'.repeat(5 - n); }
+
+function statRow(label, val) {
+  return `<div class="stat"><span class="sl">${label}</span><div class="sb"><div class="sf" style="width:${val}%"></div></div><span class="sv">${val}</span></div>`;
+}
+
+function renderRosters(s) {
+  const sig = JSON.stringify([s.names, s.players.map(t => t.map(p => [p.name, p.stats])), s.rerollsLeft]);
+  if (sig === lastRosterSig) return;
+  lastRosterSig = sig;
+
+  for (let t = 0; t < 2; t++) {
+    let html = `<div class="rhead">${esc(s.names[t])}</div>`;
+    for (let i = 0; i < s.players[t].length; i++) {
+      const p = s.players[t][i];
+      const st = p.stats;
+      const name = p.name ? esc(p.name) : 'Player ' + (i + 1);
+      html += `<div class="prow">
+        <div class="phead"><span class="pnum">${i + 1}</span><span class="pname">${name}</span><span class="pstar">${starString(starRating(st))}</span></div>
+        <div class="stats">
+          ${statRow('PWR', st.power)}
+          ${statRow('SPD', st.speed)}
+          ${statRow('ACC', st.accuracy)}
+          ${statRow('TGH', st.toughness)}
+        </div>
+      </div>`;
+    }
+    rosterEls[t].innerHTML = html;
+  }
+}
+
+// ---------------- drawing ----------------
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawBackground() {
+  ctx.fillStyle = '#f4ecd8';
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(120,105,80,0.10)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y <= H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+}
+
+function drawField() {
+  ctx.strokeStyle = '#7a5c3e';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(2, 2, W - 4, H - 4);
+  ctx.strokeStyle = 'rgba(120,95,60,0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(W / 2, 6); ctx.lineTo(W / 2, H - 6); ctx.stroke();
+  ctx.beginPath(); ctx.arc(W / 2, H / 2, 70, 0, Math.PI * 2); ctx.stroke();
+}
+
+function drawGoals() {
+  const mTop = H / 2 - GOAL_HALF, mBot = H / 2 + GOAL_HALF;
+  ctx.fillStyle = 'rgba(60,40,20,0.06)';
+  ctx.fillRect(2, mTop, 26, mBot - mTop);
+  ctx.fillRect(W - 2 - 26, mTop, 26, mBot - mTop);
+  ctx.strokeStyle = 'rgba(120,95,60,0.5)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(2, mTop); ctx.lineTo(2, mBot); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(W - 2, mTop); ctx.lineTo(W - 2, mBot); ctx.stroke();
+  ctx.fillStyle = '#3a2a18';
+  ctx.fillRect(0, mTop - 5, 10, 10);
+  ctx.fillRect(0, mBot - 5, 10, 10);
+  ctx.fillRect(W - 10, mTop - 5, 10, 10);
+  ctx.fillRect(W - 10, mBot - 5, 10, 10);
+}
+
+function drawBall() {
+  if (!latest || latest.phase === 'setup') return;
+  const b = latest.ball;
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.fillStyle = 'rgba(0,0,0,0.15)';
+  ctx.beginPath(); ctx.arc(3, 3, BALL_R, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fbf7ee';
+  ctx.strokeStyle = '#b9a98c';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(0, 0, BALL_R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.rotate(b.angle);
+  ctx.strokeStyle = 'rgba(150,130,100,0.5)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(-BALL_R * 0.72, 0); ctx.lineTo(BALL_R * 0.72, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -BALL_R * 0.72); ctx.lineTo(0, BALL_R * 0.72); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, BALL_R * 0.5, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(150,130,100,0.7)';
+  ctx.beginPath(); ctx.arc(BALL_R * 0.5, 0, 2.5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawPlayer(p, color, dark, idx, isSelected) {
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.wobble);
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  roundRect(-PLAYER_W / 2 + 3, -PLAYER_H / 2 + 4, PLAYER_W, PLAYER_H, 6);
+  ctx.fill();
+  ctx.fillStyle = color;
+  roundRect(-PLAYER_W / 2, -PLAYER_H / 2, PLAYER_W, PLAYER_H, 6);
+  ctx.fill();
+  ctx.strokeStyle = dark;
+  ctx.lineWidth = 2;
+  roundRect(-PLAYER_W / 2, -PLAYER_H / 2, PLAYER_W, PLAYER_H, 6);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-PLAYER_W / 2 + 6, -PLAYER_H / 2 + 6); ctx.lineTo(PLAYER_W / 2 - 6, PLAYER_H / 2 - 6); ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(idx + 1), 0, 1);
+  if (isSelected) {
+    ctx.strokeStyle = '#f4c430';
+    ctx.lineWidth = 4;
+    roundRect(-PLAYER_W / 2 - 4, -PLAYER_H / 2 - 4, PLAYER_W + 8, PLAYER_H + 8, 8);
+    ctx.stroke();
+  }
+  ctx.restore();
+  if (p.name) {
+    ctx.fillStyle = '#3a2a18';
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(p.name, p.x, p.y - PLAYER_H / 2 - 4);
+  }
+}
+
+function drawPlayers() {
+  if (!latest) return;
+  for (let t = 0; t < 2; t++) {
+    for (let i = 0; i < latest.players[t].length; i++) {
+      let sel = false;
+      if (latest.phase === 'setup') sel = (latest.selected[t] === i);
+      else if (latest.phase === 'turn') sel = (t === latest.currentTeam && latest.selected[t] === i);
+      drawPlayer(latest.players[t][i], TEAMS[t].color, TEAMS[t].dark, i, sel);
+    }
+  }
+}
+
+function drawHints() {
+  if (!latest || latest.phase !== 'turn') return;
+  ctx.strokeStyle = 'rgba(120,95,60,0.28)';
+  ctx.setLineDash([6, 6]);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(latest.ball.x, latest.ball.y, KICK_RADIUS, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  if (latest.move) {
+    ctx.strokeStyle = 'rgba(120,95,60,0.4)';
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(latest.move.x, latest.move.y, latest.move.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function drawAim() {
+  if (!latest || !latest.aim || latest.phase !== 'turn') return;
+  const a = latest.aim;
+  const p = latest.players[a.team][a.player];
+  const mag = Math.hypot(a.dx, a.dy) || 1;
+  const dirx = a.dx / mag, diry = a.dy / mag;
+  const power = a.power;
+  const arrowLen = 30 + power * 180;
+  const sx = p.x + dirx * (PLAYER_R + 6), sy = p.y + diry * (PLAYER_R + 6);
+  const ax = p.x + dirx * (PLAYER_R + 6 + arrowLen), ay = p.y + diry * (PLAYER_R + 6 + arrowLen);
+  ctx.strokeStyle = 'rgba(60,40,20,0.6)';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([7, 6]);
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ax, ay); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(60,40,20,0.8)';
+  ctx.save(); ctx.translate(ax, ay); ctx.rotate(Math.atan2(diry, dirx));
+  ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-4, 6); ctx.lineTo(-4, -6); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#5b4528';
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(Math.round(power * 100) + '%', ax, ay - 12);
+}
+
+function draw() {
+  drawBackground();
+  drawField();
+  drawGoals();
+  drawHints();
+  drawBall();
+  drawPlayers();
+  drawAim();
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);

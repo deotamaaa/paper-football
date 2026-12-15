@@ -1,0 +1,13 @@
+{
+  "name": "paper-football",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Paper Football 5v5 — local multiplayer (laptop board + phone remotes over Wi-Fi)",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  }
+}

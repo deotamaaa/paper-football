@@ -1,0 +1,206 @@
+# Paper Football 5v5 — Shared Spec
+
+> Turn-based table game where two teams of paper-cutout players kick a paper
+> ball into the other team's goal. One laptop is the shared "board"; each player
+> controls their whole team from their phone as a minimal remote.
+
+**Status:** v0.5 — Phase 1 + Phase 2 complete and playable. Phase 3 (polish)
+not started. This doc is the source of truth for rules.
+
+---
+
+## 1. One-line summary
+
+Two teams (5 paper players each) take turns. On your turn you optionally nudge up
+to two players, then aim and kick once with a nearby player. Every player has
+random stats that shape how they play. The paper ball slides, spins, and bounces.
+First team to 5 goals wins.
+
+---
+
+## 2. Players & roles
+
+- **2 humans total** — 1 per team, each controlling all 5 of their paper players.
+- The **laptop** is the shared board, visible to everyone (like the table).
+- Each human uses their **phone** (browser) as a minimal controller, joined over
+  the same Wi-Fi by scanning a QR code (or typing a room code).
+- **Team names**: each phone can set its team name (shows on board + remotes).
+- **Player names**: each of the 5 cards can be individually named during setup;
+  the name renders above the card on the board.
+
+---
+
+## 3. Match flow
+
+1. **Join** — phones scan the QR. The 90s setup timer only starts once **both**
+   phones are connected (pauses if one drops).
+2. **Setup phase (90s)** — each team places its 5 players on their own half (no
+   overlaps) using the phone joystick. They can:
+   - name each player,
+   - **re-roll their roster's stats** up to 3 times,
+   - press **Ready** to early-start (match starts when both Ready).
+3. **First kickoff** — coin flip.
+4. **Turns** — teams alternate. One turn = up to 2 moves + 1 kick.
+5. **Goal** — ball fully crosses the goal line between the posts.
+6. **Win** — first to 5 goals.
+
+---
+
+## 4. Turn rules (the core loop)
+
+- **Turn timer:** 20 seconds (shown on phone + board). Expiry forfeits the turn.
+- **Moves (up to 2 per turn):** each move must be on a **different player**.
+  - Move radius is scaled by that player's **Speed** stat.
+  - On a **kickoff turn** (match start / after a goal) the move is unrestricted.
+- **Kick (once per turn):**
+  - The kicker must be **within kick radius of the ball** (72px).
+  - Drag-to-aim on the phone; aim arrow + power render on the board; release to kick.
+  - Power is capped by the kicker's **Power** stat; direction wobbles by **Accuracy**.
+- **Cancel / undo:** the Cancel button (a) cancels a live aim, (b) reverts a
+  mid-drag move, or (c) **undoes the last committed move** (frees up that move).
+- **Tackle:** when two *opposing* players get within 58px, the higher-**Toughness**
+  one knocks the other back a **random direction** (tie → random victim;
+  500ms cooldown).
+- **Ball:** top-down paper ball (circle). Slides with friction, spins, deflects off
+  players, bounces off walls. Only leaves the field through the goal mouths.
+- **Skip** — pass the turn without acting.
+
+---
+
+## 5. Scoring & restart
+
+- **Goal:** ball fully crosses the goal line between the posts → 1 point.
+- **After a goal:** center kick-off, and **all players reset to their setup
+  formation** (snapshot taken at match start); the conceding team kicks off.
+- **Win:** first to 5 goals (adjustable).
+
+---
+
+## 6. Player stats
+
+Each player rolls **4 stats at match start**, each an integer in **20–100**
+(floor of 20 keeps everyone usable). Stats affect turn actions only, not setup.
+
+| Stat | Effect |
+| --- | --- |
+| ⚡ **Power** | Max shot power = `min(100, power)%` — **≥90 → full 100%**, below → scaled. |
+| 🏃 **Speed** | Move radius = `95px × max(0.3, speed/100)` — **≥90 → full**, floor 30%. |
+| 🎯 **Accuracy** | Kick aim error = `(100 − acc) × 0.12°` (100 = dead straight). |
+| 🛡️ **Toughness** | Wins tackles (higher knocks the opponent away); tie → random. |
+
+**Overall star:** `★ = clamp(round(avg/20), 1, 5)` — avg 100 = 5★, 80 = 4★, 60 = 3★.
+
+**Re-rolls:** 3 per team per match (whole roster at once), available during setup.
+
+**Display:** side roster panels — Red on the left, Blue on the right — showing
+each player's name, 4 stat bars + values, and star rating.
+
+---
+
+## 7. Architecture (laptop board + phone remotes)
+
+```
+        LAPTOP (host)                      PHONE A              PHONE B
+  ┌──────────────────────────┐
+  │  board (Canvas)          │
+  │  - field, players, ball  │        ┌─────────────┐      ┌─────────────┐
+  │  - aim arrow + power     │  ◄──── │  remote UI  │      │  remote UI  │
+  │  - QR code + room code   │  Wi-Fi │  (minimal)  │      │  (minimal)  │
+  │  - side stat rosters     │  ────► │  inputs     │      │  inputs     │
+  │  - authoritative state   │        └─────────────┘      └─────────────┘
+  └──────────────────────────┘
+```
+
+- **Laptop hosts** a Node server (`server.js`): static files + WebSocket +
+  authoritative game engine (state, physics, turn logic, stats).
+- **Board** is a dumb renderer; **phones** send only inputs.
+- Phones join by **QR code** (same Wi-Fi), no internet/accounts.
+
+### Stack
+- **Server:** Node.js + `ws` + `qrcode` (HTTP static + WebSocket).
+- **Board/remote:** vanilla JS, HTML5 canvas (board) + DOM (remote).
+
+### Files
+```
+server.js            # engine + net
+public/board.html/js # board renderer + rosters
+public/remote.html/js# phone controller
+phase1/              # archived single-screen prototype
+```
+
+---
+
+## 8. Remote control layout (each phone)
+
+- **5 numbered buttons (1–5)** — select player (selected one glows on board).
+- **One virtual joystick** — drag = aim + power.
+- **MOVE** / **KICK** / **CANCEL** / **SKIP** (during turn).
+- **READY** + **RE-ROLL** + per-player name field (during setup).
+- **Team name** field in the header.
+- Live **turn/setup countdown + progress bar** on the phone.
+
+---
+
+## 9. Visual style
+
+- **Hand-drawn paper cutout** aesthetic: graph-paper background, players as
+  sketchy cutouts with rotation jitter, pencil-line aim arrow.
+- **Ball:** crumpled paper ball (circle + seam + rotation dot so spin reads).
+- **Rosters:** side panels in each team's color.
+- **Sound:** not yet (Phase 3).
+
+---
+
+## 10. Settings / tuning knobs (server.js constants)
+
+| Knob | Value | Notes |
+| --- | --- | --- |
+| Turn timer | 20s | 10/20/30/off planned |
+| Setup timer | 90s | starts only after both join |
+| Win target | 5 goals | |
+| Kick radius | 72px | |
+| Move radius (base) | 95px | scaled by Speed |
+| Max shot speed | 950 px/s | capped by Power |
+| Move speed (joystick) | 340 px/s | setup + turn |
+| Friction | 2.3 | |
+| Accuracy error | 0.12°/pt | |
+| Tackle distance | 58px | |
+| Knockback | 55px | |
+| Tackle cooldown | 500ms | |
+| Stat range | 20–100 | |
+| Re-rolls | 3/team | |
+
+---
+
+## 11. Future improvements (parked)
+
+- **Full field mirror on the phone** (drag-to-aim directly on the field) if the
+  minimal remote feels limiting.
+- **Up to 10 phones** (one human per paper player).
+- **Online play** beyond same-Wi-Fi.
+- **Sound, kick animations, settings menu, rematch polish** (Phase 3).
+- Setup refinements (formations/presets, hidden placement).
+
+---
+
+## 12. Build plan
+
+- **Phase 1 — single-screen core** ✅ (`phase1/`, archived)
+- **Phase 2 — phone controllers + networking + stats** ✅ (current)
+- **Phase 3 — polish** ⏳ sound, animations, settings menu, rematch flow
+
+---
+
+## 13. State & message sketch
+
+**Authoritative state (laptop):**
+`teams[{name, players[{x,y,name,stats{power,speed,accuracy,toughness}}]}],
+ball{x,y,angle,spin}, phase, turn, turnDeadline, score, selected, rerollsLeft,
+aim{x,y,power}, formation`
+
+**Phone → laptop:** `hello, name, playerName, select, mode(move|kick), joy,
+joyRelease, cancel, skip, ready, reroll`
+
+**Laptop → phone (status):** `names, phase, yourTurn, turnMs/setupMs,
+score, selected, playerNames, rerollsLeft, movesLeft, movedPlayers, inRange,
+kicked, isKickoff, waiting, message`

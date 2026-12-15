@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Paper Football — Controller</title>
+<style>
+  :root { --red: #e4572e; --blue: #3b7dd8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    background: #16222c;
+    color: #e8e1d2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 12px 16px;
+    height: 100%;
+    overflow: hidden;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  body.team0 { --accent: var(--red); }
+  body.team1 { --accent: var(--blue); }
+  header { text-align: center; width: 100%; }
+  h1 { margin: 0; font-size: 16px; color: #f3ead6; }
+  #conn { font-size: 12px; color: var(--accent); font-weight: 600; margin-top: 2px; }
+  #nameInput {
+    margin-top: 6px; width: 180px; text-align: center;
+    font: inherit; font-weight: 600; font-size: 15px;
+    color: #fff; background: #1f2f3b; border: 1px solid #55677a;
+    border-radius: 8px; padding: 6px 10px;
+  }
+  #status {
+    width: 100%; max-width: 420px;
+    background: #1f2f3b; border-radius: 12px;
+    padding: 10px 14px; margin: 8px 0;
+    text-align: center;
+    border-left: 5px solid var(--accent);
+  }
+  #score { font-weight: 800; font-size: 15px; }
+  #turn { font-size: 16px; font-weight: 800; margin-top: 2px; color: #f0d9a8; }
+  body.yourturn #turn { color: #ffd76a; }
+  #timer { font-size: 34px; font-weight: 900; margin: 2px 0; color: #fff; }
+  #timerWrap { height: 8px; background: #16222c; border-radius: 4px; overflow: hidden; margin: 4px 0; }
+  #timerBar { height: 100%; width: 100%; background: var(--accent); transition: width 0.1s linear; }
+  #msg { min-height: 18px; font-size: 13px; color: #ffd76a; margin-top: 2px; }
+  #players { display: flex; gap: 12px; margin: 6px 0 6px; }
+  .pbtn {
+    width: 52px; height: 52px; border-radius: 12px;
+    font-size: 20px; font-weight: 800; color: #fff;
+    background: #33424f; border: 2px solid #55677a; cursor: pointer;
+  }
+  .pbtn.sel { border-color: #f4c430; box-shadow: 0 0 0 3px rgba(244,196,48,0.35); }
+  .pbtn:disabled { opacity: 0.35; }
+  #playerNameWrap { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+  #playerNameLabel { font-size: 13px; font-weight: 700; color: #f0d9a8; }
+  #playerNameInput {
+    font: inherit; font-size: 14px; color: #fff;
+    background: #1f2f3b; border: 1px solid #55677a;
+    border-radius: 8px; padding: 6px 10px; width: 160px;
+  }
+  #joyWrap { position: relative; width: 170px; height: 170px; margin: 2px 0 10px; }
+  #joy {
+    width: 100%; height: 100%; border-radius: 50%;
+    background: radial-gradient(circle at 50% 40%, #3a4a58, #26333f);
+    border: 2px solid #55677a;
+    touch-action: none;
+  }
+  #knob {
+    position: absolute; left: 50%; top: 50%;
+    width: 70px; height: 70px; border-radius: 50%;
+    background: var(--accent);
+    border: 3px solid rgba(255,255,255,0.4);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+  }
+  #actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: 420px; }
+  button.big {
+    font: inherit; font-weight: 700; font-size: 15px; color: #fff;
+    border-radius: 12px; padding: 12px 16px; border: none; cursor: pointer;
+  }
+  #btnMove { background: #3a4a58; }
+  #btnKick { background: #8a3c24; }
+  #btnCancel { background: #5b3a4e; }
+  #btnSkip { background: #33424f; }
+  #btnReady { background: #2f7a4d; }
+  #btnReroll { background: #2f5e8a; }
+  button.big.active { outline: 3px solid #f4c430; }
+  button.big:disabled { opacity: 0.35; }
+</style>
+</head>
+<body class="team0">
+  <header>
+    <h1>Paper Football 5v5</h1>
+    <div id="conn">connecting…</div>
+    <input id="nameInput" maxlength="14" placeholder="Team name">
+  </header>
+
+  <div id="status">
+    <div id="score">Red 0 – 0 Blue</div>
+    <div id="turn">Waiting…</div>
+    <div id="timer">—</div>
+    <div id="timerWrap"><div id="timerBar"></div></div>
+    <div id="msg"></div>
+  </div>
+
+  <div id="players">
+    <button class="pbtn" data-n="0">1</button>
+    <button class="pbtn" data-n="1">2</button>
+    <button class="pbtn" data-n="2">3</button>
+    <button class="pbtn" data-n="3">4</button>
+    <button class="pbtn" data-n="4">5</button>
+  </div>
+
+  <div id="playerNameWrap" style="display:none">
+    <span id="playerNameLabel">Player 1</span>
+    <input id="playerNameInput" maxlength="10" placeholder="Player name">
+  </div>
+
+  <div id="joyWrap">
+    <div id="joy"><div id="knob"></div></div>
+  </div>
+
+  <div id="actions">
+    <button class="big" id="btnMove">Move</button>
+    <button class="big" id="btnKick">Kick</button>
+    <button class="big" id="btnCancel">Cancel</button>
+    <button class="big" id="btnSkip">Skip</button>
+    <button class="big" id="btnReady">Ready</button>
+    <button class="big" id="btnReroll">Re-roll</button>
+  </div>
+
+  <script src="remote.js"></script>
+</body>
+</html>
