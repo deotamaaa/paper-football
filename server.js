@@ -245,6 +245,7 @@ function newState() {
     kickoffDeadline: 0,
     kickoffStart: 0,
     freeMatch: false,
+    stopped: false,
     _warmupWas: false,
     joyBySlot: [[null, null], [null, null]],      // move joystick per team/slot
     aims: [[null, null], [null, null]],           // aim preview per team/slot {team,slot,player,dx,dy,power,lob}
@@ -468,16 +469,18 @@ function startMatch() {
 }
 
 function stopMatch() {
-  // Stop = full reset to a fresh setup (new stats/formation). Bot slots then
-  // automatically re-position and ready up, so bot games keep playing.
+  // Stop = full reset to the lobby, latched stopped: bots stay idle and the
+  // match does not auto-start again until the master starts one (New/Free).
   state = newState();
-  message('Match stopped — reset');
+  state.stopped = true;
+  message('Match stopped — press New match or Free match to start again');
 }
 
 function beginFreeMatch() {
   const inPlay = ['turn', 'simulate', 'goal', 'paused'].includes(state.phase);
   const t = inPlay ? state.currentTeam : 0;
   state.freeMatch = true;
+  state.stopped = false;
   state.score = [0, 0];
   state.half = 1;
   state.firstKickoffTeam = t;
@@ -819,8 +822,8 @@ function update(dt) {
     state._warmupWas = !allConnected;
     if (settings.timersEnabled && allConnected && state.setupDeadline === 0) state.setupDeadline = Date.now() + settings.setupTime * 1000;
     if (!allConnected) state.setupDeadline = 0;
-    if (state.ready[0] && state.ready[1]) startMatch();
-    else if (settings.timersEnabled && allConnected && Date.now() >= state.setupDeadline) { message('Setup time up'); startMatch(); }
+    if (!state.stopped && state.ready[0] && state.ready[1]) startMatch();
+    else if (!state.stopped && settings.timersEnabled && allConnected && Date.now() >= state.setupDeadline) { message('Setup time up'); startMatch(); }
     return;
   }
   if (state.phase === 'turn') {
@@ -1139,6 +1142,7 @@ function boardState() {
     teamColors: teams.map(t => ({ color: t.color, dark: t.dark })),
     currentTeam: state.currentTeam,
     freeMatch: state.freeMatch,
+    stopped: state.stopped,
     half: state.half,
     pausedBy: state.pausedTeam,
     halfMs: (settings.timersEnabled && !state.freeMatch && (state.phase === 'turn' || state.phase === 'simulate')) ? Math.max(0, state.halfDeadline - Date.now()) : 0,
@@ -1190,6 +1194,7 @@ function remoteStatus(team, slot) {
     phase: state.phase,
     currentTeam: state.currentTeam,
     freeMatch: state.freeMatch,
+    stopped: state.stopped,
     yourTurn: state.phase === 'turn' && (state.freeMatch || state.currentTeam === team),
     activeSlot: state.activeSlot,
     canMove: state.freeMatch || state.phase !== 'turn' || state.activeSlot === effSlot,
@@ -1778,6 +1783,7 @@ function botTurnTick(t, s, rt, now) {
   }
 }
 function botTick() {
+  if (state.stopped) return; // latched stop: bots stay idle in the lobby
   const now = Date.now();
   for (let t = 0; t < 2; t++) {
     for (let s = 0; s < maxPerTeam(); s++) {

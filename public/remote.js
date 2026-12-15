@@ -318,7 +318,9 @@ function onStatus(s) {
   let turnText;
   let rem = 0, total = 1, showTimer = false;
   if (s.phase === 'setup') {
-    if (s.waiting) {
+    if (s.stopped) {
+      turnText = 'Stopped — waiting for the master to start';
+    } else if (s.waiting) {
       turnText = 'Waiting for players… · free ball — kick around!';
     } else if (s.timersEnabled === false) {
       turnText = `Setup${s.ready ? ' · ready ✓' : ' · timers off'}`;

@@ -482,7 +482,7 @@ function updateHud(s) {
 
   const timersOff = !!(s.settings && s.settings.timersEnabled === false);
   let turn;
-  if (s.phase === 'setup') turn = s.waiting ? 'Waiting for players… · free ball — kick around!' : (timersOff ? 'Setup · timers off' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`);
+  if (s.phase === 'setup') turn = s.stopped ? 'Match stopped — start again from the Match menu' : (s.waiting ? 'Waiting for players… · free ball — kick around!' : (timersOff ? 'Setup · timers off' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`));
   else if (s.phase === 'turn') turn = s.freeMatch ? `Free match · ${s.names[s.currentTeam]}'s turn` : (timersOff ? `${s.names[s.currentTeam]}'s turn` : `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s — ${s.names[s.currentTeam]}'s turn · ${Math.ceil(s.turnMs / 1000)}s`);
   else if (s.phase === 'simulate') turn = s.freeMatch ? 'Free match · ball rolling' : (timersOff ? 'Ball rolling' : `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s`);
   else if (s.phase === 'goal') turn = 'GOAL!';
