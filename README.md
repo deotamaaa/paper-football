@@ -224,6 +224,38 @@ start jingle and kickoff whistle, goal arpeggio, paper-slide while players move,
 wall/player bounce thocks, tackle win/lose sounds, ready blips, last-5-seconds
 turn ticks, and a full-time fanfare.
 
+## Hosting online
+
+Local Wi-Fi play works out of the box. For internet play, expose the server
+(tunnel or a free host like Render) and restart it with `PUBLIC_BASE_URL` set
+to the public address — the QR code, phone link, and watch link all use it:
+
+```bash
+PUBLIC_BASE_URL=https://your-public-url npm start
+```
+
+Game state lives in memory, so restarts reset rooms/codes.
+
+### Multiple private rooms (lobby)
+
+One hosted server can run many simultaneous, fully isolated rooms (own match
+state, settings, bots, and sounds). Open **`/lobby`** on your public URL:
+
+- **Create room** → generates an 8-character room code and a Room Master PIN.
+  Open the *master link* yourself (keep it private) to claim Room Master —
+  only that board can change that room's settings or start/stop matches.
+  No auto-promotion: if you disconnect, master returns only via the PIN link.
+- **Watch link** (`/?room=CODE`) — share with spectators; view-only, and
+  opening it first never makes them master.
+- **Player link** (`/remote?room=CODE`, also the board QR) — share only with
+  intended players; joining requires the correct code (server rejects others).
+- Or **join by code** on the lobby page (Watch or Play).
+
+The bare board URL (`/`) is a built-in default room (its master link is printed
+at startup; set `ROOM_MASTER_PIN` for a stable PIN). On a purely local server
+(no `PUBLIC_BASE_URL`), a board on the same machine is trusted automatically.
+Empty rooms are cleaned up after 30 minutes idle.
+
 ## Project layout
 
 ```

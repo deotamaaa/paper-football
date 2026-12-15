@@ -93,7 +93,12 @@ let lastRoomFull = false;
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}`);
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', role: 'board' }));
+  ws.onopen = () => {
+    const params = new URLSearchParams(location.search);
+    const pin = params.get('master') || '';
+    const room = params.get('room') || '';
+    ws.send(JSON.stringify({ type: 'hello', role: 'board', pin, room }));
+  };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === 'hello') {

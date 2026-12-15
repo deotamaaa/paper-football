@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Football — Lobby</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 24px 16px;
+    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    background: #22303c; color: #e8e1d2;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  h1 { margin: 0 0 4px; font-size: 26px; color: #f3ead6; }
+  .sub { color: #96a3b1; margin: 0 0 22px; text-align: center; max-width: 520px; line-height: 1.5; }
+  .card {
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 14px; padding: 18px; width: min(94vw, 480px); margin-bottom: 16px;
+  }
+  .card h2 { margin: 0 0 6px; font-size: 17px; color: #f3ead6; }
+  .card p { margin: 0 0 12px; color: #b9c4d0; font-size: 14px; line-height: 1.5; }
+  button {
+    font: inherit; font-weight: 700; font-size: 14px; color: #fff;
+    border-radius: 10px; padding: 10px 18px; border: none; cursor: pointer;
+  }
+  #btnCreate { background: #2f7a4d; }
+  #btnCreate:disabled { opacity: 0.5; }
+  .result { display: none; margin-top: 14px; font-size: 14px; line-height: 1.7; word-break: break-all; }
+  .result.show { display: block; }
+  .result a { color: #8fc3ff; }
+  .result .pin { color: #ffd76a; font-weight: 700; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  input {
+    flex: 1; min-width: 140px;
+    font: inherit; font-size: 15px; color: #fff; background: #1f2f3b;
+    border: 1px solid #55677a; border-radius: 10px; padding: 10px 12px;
+    text-transform: uppercase; letter-spacing: 1px;
+  }
+  #btnJoinWatch { background: #24518f; }
+  #btnJoinPlay { background: #8a3c24; }
+  .err { color: #ff9a8a; font-size: 13px; margin-top: 8px; min-height: 18px; }
+</style>
+</head>
+<body>
+  <h1>Paper Football 5v5</h1>
+  <p class="sub">Create a private room to host a match, or join one with its room code.
+     The host's board link (with PIN) is private — only open it yourself.</p>
+
+  <div class="card">
+    <h2>Create a room</h2>
+    <p>Generates a room code and a Room Master PIN for your match.</p>
+    <button id="btnCreate" type="button">Create room</button>
+    <div class="result" id="createResult"></div>
+    <div class="err" id="createErr"></div>
+  </div>
+
+  <div class="card">
+    <h2>Join a room</h2>
+    <p>Enter the 8-character room code from the host's QR/link.
+       <b>Watch</b> opens a spectator board; <b>Play</b> opens your phone controller.</p>
+    <div class="row">
+      <input id="joinCode" maxlength="8" placeholder="ROOM CODE" autocomplete="off">
+      <button id="btnJoinWatch" type="button">Watch</button>
+      <button id="btnJoinPlay" type="button">Play</button>
+    </div>
+    <div class="err" id="joinErr"></div>
+  </div>
+
+  <script src="lobby.js"></script>
+</body>
+</html>

@@ -46,7 +46,7 @@ const LOB_VY = 520;           // upward velocity at full lob power
 const AIR_CLEAR_H = 34;       // above this height the ball flies over players
 
 // ---------------- adjustable settings ----------------
-const settings = {
+const DEFAULT_SETTINGS = {
   timersEnabled: true, // master switch: turn/setup/half/halftime/pause clocks
   turnTime: 20,       // seconds per turn
   setupTime: 90,      // seconds for setup
@@ -80,11 +80,16 @@ function localIP() {
   return 'localhost';
 }
 
-const ROOM_CODE = (() => {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function randomCode(len) {
   let s = '';
-  for (let i = 0; i < 4; i++) s += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < len; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
   return s;
+}
+const ROOM_CODE = randomCode(8); // required to join as a player (in the QR link)
+const MASTER_PIN = (() => {
+  const env = (process.env.ROOM_MASTER_PIN || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return env.length >= 4 ? env : randomCode(6);
 })();
 const IP = localIP();
 // PUBLIC_BASE_URL lets a tunnel/reverse-proxy URL be shared for watch + phone links, e.g. https://xyz.ngrok.app
@@ -92,18 +97,58 @@ const BASE_URL = (process.env.PUBLIC_BASE_URL || `http://${IP}:${PORT}`).replace
 const BOARD_URL = BASE_URL + '/';
 const ROOM_URL = `${BASE_URL}/remote?room=${ROOM_CODE}`;
 
-// ---------------- teams & state ----------------
-const teams = [
+// ---------------- teams & state (per-room, context-swapped) ----------------
+const DEFAULT_TEAMS = [
   { name: 'Team A', color: '#e4572e', dark: '#a83a1b', players: [] },
   { name: 'Team B', color: '#3b7dd8', dark: '#24518f', players: [] },
 ];
 
-const botRuntime = {}; // per bot slot runtime state, key `${team}-${slot}` (declared before newState runs)
-let state = newState();
-let remoteSlots = [[], []]; // per team: ws per controller slot (null once disconnected)
-const slotNames = [[null, null], [null, null]]; // per-user display names (persist across resets)
-let masterWs = null;        // the Room Master board socket (first board connected; auto-promotes on disconnect)
-let qrDataUrl = null;
+let settings = null, teams = null, state = null;
+let remoteSlots = [[], []];
+let slotNames = [[null, null], [null, null]];
+let botRuntime = {};
+let masterWs = null;
+const rooms = new Map();
+let activeRoom = null;
+
+function cloneRoomData(o) { return JSON.parse(JSON.stringify(o)); }
+function makeRoom(code, pin) {
+  return {
+    code, masterPin: pin,
+    settings: cloneRoomData(DEFAULT_SETTINGS),
+    teams: cloneRoomData(DEFAULT_TEAMS),
+    remoteSlots: [[], []], slotNames: [[null, null], [null, null]],
+    botRuntime: {}, masterWs: null, state: null, qrDataUrl: null, botLog: [], botLogSeq: 0,
+    createdAt: Date.now(),
+  };
+}
+function activateRoom(room) {
+  activeRoom = room;
+  settings = room.settings; teams = room.teams; state = room.state;
+  remoteSlots = room.remoteSlots; slotNames = room.slotNames;
+  botRuntime = room.botRuntime; masterWs = room.masterWs;
+}
+function syncActiveRoom() {
+  if (!activeRoom) return;
+  activeRoom.state = state; activeRoom.teams = teams; activeRoom.settings = settings;
+  activeRoom.remoteSlots = remoteSlots; activeRoom.slotNames = slotNames;
+  activeRoom.botRuntime = botRuntime; activeRoom.masterWs = masterWs;
+}
+function roomUrl(room) { return `${BASE_URL}/remote?room=${room.code}`; }
+function boardUrlFor(room) { return `${BASE_URL}/?room=${room.code}`; }
+async function initRoom(room) {
+  activateRoom(room);
+  room.state = newState();
+  state = room.state;
+  room.qrDataUrl = await QRCode.toDataURL(roomUrl(room), { margin: 1, width: 240 });
+  syncActiveRoom();
+  return room;
+}
+const defaultRoom = makeRoom(ROOM_CODE, MASTER_PIN);
+rooms.set(defaultRoom.code, defaultRoom);
+activateRoom(defaultRoom);
+state = newState();
+syncActiveRoom();
 
 function maxPerTeam() { return settings.mode === '2v2' ? 2 : 1; }
 function teamRemoteCount(t) { return remoteSlots[t].filter(Boolean).length; }
@@ -1162,7 +1207,7 @@ function boardState() {
     kickoffReady: state.kickoffReady,
     kickoffMs: (state.phase === 'kickoff' && state.kickoffDeadline > 0) ? Math.max(0, state.kickoffDeadline - Date.now()) : 0,
     users: usersSnapshot(),
-    botLog: botLog.slice(-60),
+    botLog: (activeRoom ? activeRoom.botLog : []).slice(-60),
     waiting: state.phase === 'setup' && !allTeamsConnected(),
     isKickoff: state.isKickoff,
     ball: { x: state.ball.x, y: state.ball.y, angle: state.ball.angle, h: state.ball.h || 0 },
@@ -1252,7 +1297,7 @@ function send(ws, obj) { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); 
 let lastWallSoundAt = 0, lastBounceSoundAt = 0;
 function sendSound(name, data = {}) {
   const m = { type: 'sound', name, ...data };
-  for (const s of sockets) if (s.role === 'board') send(s, m);
+  for (const s of sockets) if (s.role === 'board' && s._room === activeRoom) send(s, m);
 }
 function wallBounceSound(speed) {
   const now = Date.now();
@@ -1267,10 +1312,47 @@ function playerBounceSound(speed) {
   sendSound('bounce', { speed: Math.round(speed) });
 }
 
+function sendJson(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache, no-store' });
+  res.end(JSON.stringify(obj));
+}
+async function createRoomFromApi(req, res) {
+  let body = {};
+  try {
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const raw = Buffer.concat(chunks).toString();
+    if (raw) body = JSON.parse(raw);
+  } catch { sendJson(res, 400, { error: 'Bad JSON' }); return; }
+  if (rooms.size >= 100) { sendJson(res, 429, { error: 'Too many rooms — try again later' }); return; }
+  let code;
+  do { code = randomCode(8); } while (rooms.has(code));
+  const pinRaw = typeof body.masterPin === 'string' ? body.masterPin.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+  const pin = pinRaw.length >= 4 ? pinRaw : randomCode(6);
+  const room = makeRoom(code, pin);
+  rooms.set(code, room);
+  await initRoom(room);
+  sendJson(res, 201, {
+    code, masterPin: pin,
+    boardUrl: boardUrlFor(room),
+    masterUrl: boardUrlFor(room) + '&master=' + pin,
+    remoteUrl: roomUrl(room),
+  });
+}
+
 function serveStatic(req, res) {
   let url = (req.url || '/').split('?')[0];
+  if (req.method === 'POST' && url === '/api/rooms') { createRoomFromApi(req, res); return; }
+  if (req.method === 'GET' && url.startsWith('/api/rooms/')) {
+    const code = decodeURIComponent(url.slice('/api/rooms/'.length).split('/')[0]).toUpperCase();
+    const room = rooms.get(code);
+    if (!room) { sendJson(res, 404, { error: 'Room not found' }); return; }
+    sendJson(res, 200, { code: room.code, exists: true });
+    return;
+  }
   let file;
   if (url === '/' || url === '/board.html') file = 'board.html';
+  else if (url === '/lobby' || url === '/lobby.html') file = 'lobby.html';
   else if (url === '/remote' || url === '/remote.html') file = 'remote.html';
   else file = url.slice(1);
   const p = path.join(PUBLIC, file);
@@ -1293,16 +1375,35 @@ wss.on('connection', (ws) => {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
 
+    let room = null;
+    if (msg.type === 'hello' && msg.role === 'remote') {
+      room = rooms.get(String(msg.room || '').toUpperCase()) || null;
+      if (!room) { send(ws, { type: 'reject', reason: 'Invalid room code — join with the QR link' }); ws.close(); return; }
+    } else if (msg.type === 'hello' && msg.role === 'board') {
+      room = (msg.room && rooms.get(String(msg.room).toUpperCase())) || defaultRoom;
+    } else {
+      room = ws._room || null;
+    }
+    if (!room) return;
+    activateRoom(room);
+    ws._room = room;
+    try {
     if (msg.type === 'hello') {
       ws.role = msg.role;
       if (msg.role === 'board') {
-        if (!masterWs || masterWs.readyState !== 1) {
+        const pinOk = typeof msg.pin === 'string' && msg.pin.trim().toUpperCase() === room.masterPin;
+        const localOnly = !process.env.PUBLIC_BASE_URL;
+        const fromLoopback = localOnly && ['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes((ws._socket && ws._socket.remoteAddress) || '');
+        const canClaim = pinOk || (fromLoopback && (!masterWs || masterWs.readyState !== 1));
+        if (canClaim) {
           if (masterWs && masterWs !== ws) { masterWs.isMaster = false; send(masterWs, { type: 'master', master: false }); }
           masterWs = ws; ws.isMaster = true;
+        } else {
+          ws.isMaster = (ws === masterWs);
         }
-        else ws.isMaster = false;
-        send(ws, { type: 'hello', roomUrl: ROOM_URL, boardUrl: BOARD_URL, roomCode: ROOM_CODE, qr: qrDataUrl, master: !!ws.isMaster });
+        send(ws, { type: 'hello', roomUrl: roomUrl(room), boardUrl: boardUrlFor(room), roomCode: room.code, qr: room.qrDataUrl, master: !!ws.isMaster });
       } else if (msg.role === 'remote') {
+        // room code already validated during room selection above
         let team = -1, slot = -1;
         for (let t = 0; t < 2 && team < 0; t++) {
           for (let s = 0; s < maxPerTeam(); s++) {
@@ -1333,13 +1434,16 @@ wss.on('connection', (ws) => {
         : (state.phase === 'turn' && ws.team === state.currentTeam && (maxPerTeam() === 1 || ws.slot === state.activeSlot));
       if (isTurnPerson) {
         const dx = clamp(+msg.dx || 0, -2, 2), dy = clamp(+msg.dy || 0, -2, 2);
-        if (dx || dy) for (const s of sockets) if (s.role === 'board') send(s, { type: 'camRotate', dx, dy });
+        if (dx || dy) for (const s of sockets) if (s.role === 'board' && s._room === activeRoom) send(s, { type: 'camRotate', dx, dy });
       }
       return;
     }
     if (ws.role === 'remote' && ws.team != null) handleRemote(ws.team, ws.slot, msg);
+    } finally { syncActiveRoom(); }
   });
   ws.on('close', () => {
+    const closeRoom = ws._room || defaultRoom;
+    activateRoom(closeRoom);
     sockets.delete(ws);
     if (ws.role === 'remote' && ws.team != null && ws.slot != null) {
       remoteSlots[ws.team][ws.slot] = null;
@@ -1348,27 +1452,18 @@ wss.on('connection', (ws) => {
       }
     }
     if (ws === masterWs) {
+      // No auto-promotion: spectators stay spectators until the host re-claims with the master PIN.
       ws.isMaster = false;
       masterWs = null;
-      let promoted = null;
-      for (const s of sockets) {
-        if (s.role === 'board') { promoted = s; break; }
-      }
-      if (promoted) {
-        promoted.isMaster = true;
-        masterWs = promoted;
-        for (const s of sockets) {
-          if (s.role === 'board' && s !== promoted && s.isMaster) { s.isMaster = false; send(s, { type: 'master', master: false }); }
-        }
-        send(promoted, { type: 'master', master: true });
-      }
     }
+    syncActiveRoom();
   });
 });
 
 function broadcast() {
   const bs = boardState();
   for (const ws of sockets) {
+    if (ws._room !== activeRoom) continue;
     if (ws.role === 'board') send(ws, bs);
     else if (ws.role === 'remote' && ws.team != null) {
       send(ws, bs);
@@ -1387,15 +1482,15 @@ function botRt(t, s) {
   return botRuntime[k];
 }
 function botSend(t, s, msg) { handleRemote(t, s, msg); }
-let botLogSeq = 0;
-const botLog = [];
+// botLog lives on the active room (room.botLog / room.botLogSeq)
 function addBotLog(team, slot, kind, text) {
-  botLog.push({
-    seq: ++botLogSeq,
+  if (!activeRoom) return;
+  activeRoom.botLog.push({
+    seq: ++activeRoom.botLogSeq,
     time: new Date().toLocaleTimeString('en-GB'),
     team, slot, diff: botDifficulty(team, slot) || 'bot', kind, text,
   });
-  if (botLog.length > 80) botLog.shift();
+  if (activeRoom.botLog.length > 80) activeRoom.botLog.shift();
 }
 function botRand(a, b) { return a + Math.random() * (b - a); }
 function strikerScore(p) {
@@ -1863,24 +1958,40 @@ function botTick() {
   }
 }
 
-// ---------------- main loop ----------------
+// ---------------- main loop (per room) ----------------
 let last = Date.now();
+let lastCleanupAt = 0;
 setInterval(() => {
   const now = Date.now();
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
-  update(dt);
-  botTick();
-  broadcast();
+  for (const room of rooms.values()) {
+    activateRoom(room);
+    update(dt);
+    botTick();
+    broadcast();
+    syncActiveRoom();
+    room.lastPlayAt = now;
+  }
+  if (now - lastCleanupAt > 60000) {
+    lastCleanupAt = now;
+    for (const [code, room] of [...rooms.entries()]) {
+      if (room === defaultRoom) continue;
+      const inUse = [...sockets].some(s => s._room === room);
+      if (!inUse && now - (room.lastPlayAt || room.createdAt) > 30 * 60 * 1000) rooms.delete(code);
+    }
+  }
 }, 16);
 
 async function main() {
-  qrDataUrl = await QRCode.toDataURL(ROOM_URL, { margin: 1, width: 240 });
+  defaultRoom.qrDataUrl = await QRCode.toDataURL(roomUrl(defaultRoom), { margin: 1, width: 240 });
   server.listen(PORT, () => {
     console.log('Paper Football 5v5 — server running');
     console.log('  Board : http://' + IP + ':' + PORT + '/');
-    console.log('  Remote: ' + ROOM_URL);
-    console.log('  Code  : ' + ROOM_CODE);
+    console.log('  Lobby : ' + BASE_URL + '/lobby');
+    console.log('  Remote: ' + roomUrl(defaultRoom));
+    console.log('  Code  : ' + defaultRoom.code);
+    console.log('  Master: ' + boardUrlFor(defaultRoom) + '&master=' + defaultRoom.masterPin + '  (keep private — only open this yourself)');
     console.log('(phones must be on the same Wi-Fi network)');
   });
 }

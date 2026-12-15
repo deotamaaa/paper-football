@@ -133,7 +133,7 @@ function connect() {
       if (!nameTouched) syncNameInputs(m.name);
       if (!userNameTouched && m.userName) syncUserInputs(m.userName);
     } else if (m.type === 'reject') {
-      elConn.textContent = 'Room full';
+      elConn.textContent = m.reason || 'Room full';
     } else if (m.type === 'status') {
       onStatus(m);
     } else if (m.type === 'state') {
