@@ -4,7 +4,7 @@
 
 const W = 1000, H = 640;
 const GOAL_HALF = 80, PLAYER_W = 44, PLAYER_H = 34, PLAYER_R = 20, BALL_R = 13;
-const KICK_RADIUS = 72; // for drawing the kick zone ring (must match server)
+const KICK_RADIUS = 72;
 
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
@@ -20,7 +20,24 @@ const elName0 = document.getElementById('name0');
 const elName1 = document.getElementById('name1');
 const joinPanel = document.getElementById('join');
 const btnAgain = document.getElementById('btnAgain');
+const btnSettings = document.getElementById('btnSettings');
+const btnSaveSettings = document.getElementById('btnSaveSettings');
+const settingsPanel = document.getElementById('settingsPanel');
 const rosterEls = [document.getElementById('roster0'), document.getElementById('roster1')];
+
+const settingInputs = {
+  turnTime: document.getElementById('setTurn'),
+  setupTime: document.getElementById('setSetup'),
+  halfDuration: document.getElementById('setHalf'),
+  halves: document.getElementById('setHalves'),
+  halftimeTime: document.getElementById('setHalftime'),
+  pauseTime: document.getElementById('setPauseTime'),
+  pauses: document.getElementById('setPauses'),
+  statMin: document.getElementById('setStatMin'),
+  statTotalMin: document.getElementById('setTotMin'),
+  statTotalMax: document.getElementById('setTotMax'),
+  maxMoves: document.getElementById('setMaxMoves'),
+};
 
 const TEAMS = [
   { color: '#e4572e', dark: '#a83a1b' },
@@ -51,6 +68,20 @@ function connect() {
 connect();
 
 btnAgain.addEventListener('click', () => ws.send(JSON.stringify({ type: 'reset' })));
+btnSettings.addEventListener('click', () => {
+  const show = settingsPanel.style.display === 'none';
+  settingsPanel.style.display = show ? 'block' : 'none';
+  if (show && latest && latest.settings) fillSettings(latest.settings);
+});
+btnSaveSettings.addEventListener('click', () => {
+  const s = {};
+  for (const k in settingInputs) s[k] = +settingInputs[k].value;
+  ws.send(JSON.stringify({ type: 'setSettings', settings: s }));
+});
+
+function fillSettings(s) {
+  for (const k in settingInputs) settingInputs[k].value = s[k];
+}
 
 function updateHud(s) {
   elScoreRed.textContent = `${s.names[0]} ${s.score[0]}`;
@@ -58,11 +89,15 @@ function updateHud(s) {
   elName0.textContent = s.names[0];
   elName1.textContent = s.names[1];
 
-  if (s.phase === 'setup') elTurn.textContent = s.waiting ? 'Waiting for players…' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`;
-  else if (s.phase === 'turn') elTurn.textContent = `${s.names[s.currentTeam]}'s turn · ${Math.ceil(s.turnMs / 1000)}s`;
-  else if (s.phase === 'simulate') elTurn.textContent = '…';
-  else if (s.phase === 'goal') elTurn.textContent = 'GOAL!';
-  else if (s.phase === 'gameover') elTurn.textContent = 'Game over';
+  let turn;
+  if (s.phase === 'setup') turn = s.waiting ? 'Waiting for players…' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`;
+  else if (s.phase === 'turn') turn = `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s — ${s.names[s.currentTeam]}'s turn · ${Math.ceil(s.turnMs / 1000)}s`;
+  else if (s.phase === 'simulate') turn = `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s`;
+  else if (s.phase === 'goal') turn = 'GOAL!';
+  else if (s.phase === 'paused') turn = `Paused — ${s.names[s.pausedBy]} re-strategizing · ${Math.ceil(s.pauseMs / 1000)}s`;
+  else if (s.phase === 'halftime') turn = `Half time — reposition · ${Math.ceil(s.halftimeMs / 1000)}s`;
+  else if (s.phase === 'gameover') turn = 'Full time';
+  elTurn.textContent = turn;
 
   elDot0.className = 'dot red' + (s.connected[0] ? ' on' : '');
   elDot1.className = 'dot blue' + (s.connected[1] ? ' on' : '');
@@ -223,7 +258,8 @@ function drawPlayers() {
   for (let t = 0; t < 2; t++) {
     for (let i = 0; i < latest.players[t].length; i++) {
       let sel = false;
-      if (latest.phase === 'setup') sel = (latest.selected[t] === i);
+      if (latest.phase === 'setup' || latest.phase === 'halftime') sel = (latest.selected[t] === i);
+      else if (latest.phase === 'paused' && latest.pausedBy === t) sel = (latest.selected[t] === i);
       else if (latest.phase === 'turn') sel = (t === latest.currentTeam && latest.selected[t] === i);
       drawPlayer(latest.players[t][i], TEAMS[t].color, TEAMS[t].dark, i, sel);
     }

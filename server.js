@@ -1,13 +1,11 @@
 'use strict';
 
 /* ============================================================
-   Paper Football 5v5 — Phase 2 (v0.5)
-   Node server: static host + WebSocket + authoritative game
-   engine. Board renders state; phones send inputs.
+   Paper Football 5v5 — Phase 2 (v0.7)
+   Node server: static host + WebSocket + authoritative engine.
 
-   v0.5: per-player random 0–100 stats (power/speed/accuracy/
-         toughness) rolled each match, wired into kick/move/tackle,
-         plus 3 whole-roster re-rolls per team during setup.
+   v0.7: pause/timeout (per-team counter, free re-strategy),
+         60s halftime reposition, dual-joystick input (move/aim).
    ============================================================ */
 
 const http = require('http');
@@ -17,7 +15,7 @@ const os = require('os');
 const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
 
-// ---------------- constants (must match board.js) ----------------
+// ---------------- constants (physics / feel) ----------------
 const W = 1000;
 const H = 640;
 const GOAL_HALF = 80;
@@ -34,15 +32,27 @@ const WALL_BOUNCE = 0.72;
 const PLAYER_BOUNCE = 0.5;
 const MAX_SPEED = 950;
 const MOVE_SPEED = 340;
-const TURN_TIME = 20;
-const SETUP_TIME = 90;
-const WIN_SCORE = 5;
-const MAX_MOVES = 2;          // moves allowed per turn (on different players)
-const TACKLE_DIST = 58;       // opponents within this distance trigger a tackle
-const KNOCKBACK = 55;         // how far the victim is knocked back
-const TACKLE_COOLDOWN = 500;  // ms between tackles
-const ACC_ERR = 0.12;         // degrees of aim error per point below 100 accuracy
-const REROLLS = 3;            // stat re-rolls allowed per team per match
+const TACKLE_DIST = 58;
+const KNOCKBACK = 55;
+const TACKLE_COOLDOWN = 500;
+const ACC_ERR = 0.12;
+const REROLLS = 3;
+
+// ---------------- adjustable settings ----------------
+const settings = {
+  turnTime: 20,       // seconds per turn
+  setupTime: 90,      // seconds for setup
+  halfDuration: 90,   // seconds per half
+  halves: 2,          // number of halves
+  halftimeTime: 60,   // seconds to reposition between halves
+  pauseTime: 30,      // seconds per timeout/pause
+  pauses: 2,          // timeouts per team per match
+  statMin: 20,
+  statMax: 100,
+  statTotalMin: 240,
+  statTotalMax: 300,
+  maxMoves: 2,
+};
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -69,8 +79,8 @@ const ROOM_URL = `http://${IP}:${PORT}/remote?room=${ROOM_CODE}`;
 
 // ---------------- teams & state ----------------
 const teams = [
-  { name: 'Red',  color: '#e4572e', dark: '#a83a1b', players: [] }, // defends LEFT, attacks RIGHT
-  { name: 'Blue', color: '#3b7dd8', dark: '#24518f', players: [] }, // defends RIGHT, attacks LEFT
+  { name: 'Red',  color: '#e4572e', dark: '#a83a1b', players: [] },
+  { name: 'Blue', color: '#3b7dd8', dark: '#24518f', players: [] },
 ];
 
 let state = newState();
@@ -83,9 +93,15 @@ function message(text, ms = 2500) { state.message = text; state.messageUntil = D
 function activeMessage() { return Date.now() < state.messageUntil ? state.message : null; }
 
 function rollStats() {
-  // floor of 20 keeps every player usable (no near-zero stats)
-  const roll = () => Math.floor(Math.random() * 81) + 20; // 20..100
-  return { power: roll(), speed: roll(), accuracy: roll(), toughness: roll() };
+  const total = settings.statTotalMin + Math.floor(Math.random() * (settings.statTotalMax - settings.statTotalMin + 1));
+  const keys = ['power', 'speed', 'accuracy', 'toughness'];
+  const w = keys.map(() => Math.random());
+  const wsum = w.reduce((a, b) => a + b, 0) || 1;
+  const out = {};
+  keys.forEach((k, i) => {
+    out[k] = Math.max(settings.statMin, Math.min(settings.statMax, Math.round(total * w[i] / wsum)));
+  });
+  return out;
 }
 
 function placeDefaultFormation() {
@@ -101,26 +117,33 @@ function placeDefaultFormation() {
 
 function newState() {
   const s = {
-    phase: 'setup',            // setup | turn | simulate | goal | gameover
+    phase: 'setup',            // setup | turn | simulate | goal | paused | halftime | gameover
     currentTeam: 0,
     score: [0, 0],
     lastGoalTeam: 0,
-    selected: [0, 0],          // per-team selected player index
+    half: 1,
+    halfDeadline: 0,
+    firstKickoffTeam: 0,
+    selected: [0, 0],
     ready: [false, false],
     rerollsLeft: [REROLLS, REROLLS],
-    joy: [null, null],         // per-team live joystick vector {dx,dy}
-    mode: null,                // null | 'move' | 'kick' (turn-level)
+    pausesLeft: [settings.pauses, settings.pauses],
+    pausedTeam: null,
+    pauseDeadline: 0,
+    pauseStart: 0,
+    halftimeDeadline: 0,
+    joy: [null, null],         // left joystick (move) per team
+    aim: null,                 // live aim preview {team,player,dx,dy,power}
     kicked: false,
     movesUsed: 0,
-    movedPlayers: [],          // player indices already moved this turn
-    moveHistory: [],           // [{idx, fx, fy}] for undo
-    moveStart: null,           // origin of the current move (radius clamp / cancel)
-    moveRadius: 0,             // current move radius (from speed stat)
-    aim: null,                 // live aim preview {team,player,dx,dy,power}
+    movedPlayers: [],
+    moveHistory: [],
+    moveStart: null,
+    moveRadius: 0,
     isKickoff: true,
-    formation: null,           // snapshot of setup positions, restored after each goal
+    formation: null,
     turnDeadline: 0,
-    setupDeadline: 0,          // 0 = not armed; starts once both players join
+    setupDeadline: 0,
     restTimer: 0,
     goalTimer: 0,
     tackleCooldown: 0,
@@ -160,11 +183,10 @@ function overlapsAny(t, i, includeBall) {
   return false;
 }
 
-// ---------------- turn management ----------------
+// ---------------- turn / match management ----------------
 function beginTurn(team) {
   state.currentTeam = team;
   state.selected[team] = nearestPlayer(team);
-  state.mode = null;
   state.kicked = false;
   state.movesUsed = 0;
   state.movedPlayers = [];
@@ -172,7 +194,7 @@ function beginTurn(team) {
   state.moveStart = null;
   state.moveRadius = 0;
   state.aim = null;
-  state.turnDeadline = Date.now() + TURN_TIME * 1000;
+  state.turnDeadline = Date.now() + settings.turnTime * 1000;
   state.phase = 'turn';
 }
 
@@ -181,9 +203,8 @@ function nextTurn() {
   beginTurn(1 - state.currentTeam);
 }
 
-function resetKickoff(team) {
-  // restore the setup formation after a goal
-  if (state.formation) {
+function resetKickoff(team, resetFormation = true) {
+  if (resetFormation && state.formation) {
     for (let t = 0; t < 2; t++) {
       for (let i = 0; i < 5; i++) {
         teams[t].players[i].x = state.formation[t][i].x;
@@ -200,6 +221,9 @@ function resetKickoff(team) {
 
 function startMatch() {
   const t = Math.random() < 0.5 ? 0 : 1;
+  state.firstKickoffTeam = t;
+  state.half = 1;
+  state.halfDeadline = Date.now() + settings.halfDuration * 1000;
   state.formation = [
     teams[0].players.map(p => ({ x: p.x, y: p.y })),
     teams[1].players.map(p => ({ x: p.x, y: p.y })),
@@ -209,6 +233,38 @@ function startMatch() {
   state.isKickoff = true;
   beginTurn(t);
   message(teams[t].name + ' won the coin flip — kicks off');
+}
+
+function finishMatch() {
+  const [a, b] = state.score;
+  const n0 = teams[0].name, n1 = teams[1].name;
+  if (a > b) message(n0 + ' wins ' + a + '-' + b + '!', 3600000);
+  else if (b > a) message(n1 + ' wins ' + b + '-' + a + '!', 3600000);
+  else message('Draw ' + a + '-' + b + '!', 3600000);
+  state.phase = 'gameover';
+}
+
+function endHalf() {
+  state.ball.vx = 0; state.ball.vy = 0; state.ball.spin = 0;
+  if (state.half === 1) {
+    state.half = 2;
+    state.phase = 'halftime';
+    state.halftimeDeadline = Date.now() + settings.halftimeTime * 1000;
+    message('Half time — reposition your players (' + settings.halftimeTime + 's)');
+  } else {
+    finishMatch();
+  }
+}
+
+function resumePlay() {
+  const paused = Date.now() - state.pauseStart;
+  state.turnDeadline += paused;
+  state.halfDeadline += paused;
+  state.phase = 'turn';
+  state.pausedTeam = null;
+  state.moveStart = null;
+  state.moveRadius = 0;
+  state.aim = null;
 }
 
 function scoreGoal(teamId) {
@@ -223,11 +279,9 @@ function scoreGoal(teamId) {
 function doKick(team, idx, dx, dy, power) {
   const pl = teams[team].players[idx];
   const st = pl.stats;
-  // power cap: >=90 means full power, otherwise scaled
   const maxPower = st.power >= 90 ? 1.0 : st.power / 100;
   const effPower = Math.min(power, maxPower);
   const speed = effPower * MAX_SPEED;
-  // accuracy wobble
   const maxErr = (100 - st.accuracy) * ACC_ERR * (Math.PI / 180);
   const ang = (Math.random() * 2 - 1) * maxErr;
   const cos = Math.cos(ang), sin = Math.sin(ang);
@@ -242,7 +296,6 @@ function doKick(team, idx, dx, dy, power) {
   b.angle = Math.atan2(rdy, rdx);
   b.spin = 0;
   state.kicked = true;
-  state.mode = null;
   state.aim = null;
   state.restTimer = 0;
   state.phase = 'simulate';
@@ -301,7 +354,7 @@ function stepBall(dt) {
   }
 }
 
-// ---------------- movement & tackles ----------------
+// ---------------- movement ----------------
 function applySetupMovement(dt) {
   for (let t = 0; t < 2; t++) {
     const j = state.joy[t];
@@ -320,8 +373,23 @@ function applySetupMovement(dt) {
   }
 }
 
+function applyFreeMovement(dt, team) {
+  const j = state.joy[team];
+  if (!j) return;
+  const i = state.selected[team];
+  if (i == null) return;
+  const p = teams[team].players[i];
+  let nx = p.x + j.dx * MOVE_SPEED * dt;
+  let ny = p.y + j.dy * MOVE_SPEED * dt;
+  nx = clamp(nx, PLAYER_R, W - PLAYER_R);
+  ny = clamp(ny, PLAYER_R, H - PLAYER_R);
+  const ox = p.x, oy = p.y;
+  p.x = nx; p.y = ny;
+  if (overlapsAny(team, i, false)) { p.x = ox; p.y = oy; }
+}
+
 function applyTurnMovement(dt) {
-  if (state.mode !== 'move') return;
+  if (!state.moveStart) return;
   const j = state.joy[state.currentTeam];
   if (!j) return;
   const i = state.selected[state.currentTeam];
@@ -350,7 +418,6 @@ function applyTackles(now) {
       const a = teams[0].players[i], b = teams[1].players[j];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       if (d < TACKLE_DIST && d > 0.01) {
-        // higher toughness wins the tackle; tie -> random
         let victim, other;
         if (a.stats.toughness > b.stats.toughness) { victim = b; other = a; }
         else if (b.stats.toughness > a.stats.toughness) { victim = a; other = b; }
@@ -373,11 +440,16 @@ function applyTackles(now) {
 
 // ---------------- update (tick) ----------------
 function update(dt) {
+  if ((state.phase === 'turn' || state.phase === 'simulate') && Date.now() >= state.halfDeadline) {
+    endHalf();
+    return;
+  }
+
   if (state.phase === 'setup') {
     applySetupMovement(dt);
     const allConnected = connected[0] && connected[1];
-    if (allConnected && state.setupDeadline === 0) state.setupDeadline = Date.now() + SETUP_TIME * 1000;
-    if (!allConnected) state.setupDeadline = 0; // pause while waiting for players
+    if (allConnected && state.setupDeadline === 0) state.setupDeadline = Date.now() + settings.setupTime * 1000;
+    if (!allConnected) state.setupDeadline = 0;
     if (state.ready[0] && state.ready[1]) startMatch();
     else if (allConnected && Date.now() >= state.setupDeadline) { message('Setup time up'); startMatch(); }
     return;
@@ -391,13 +463,20 @@ function update(dt) {
   if (state.phase === 'simulate') { stepBall(dt); return; }
   if (state.phase === 'goal') {
     state.goalTimer -= dt;
-    if (state.goalTimer <= 0) {
-      if (state.score[state.lastGoalTeam] >= WIN_SCORE) {
-        state.phase = 'gameover';
-        message(teams[state.lastGoalTeam].name + ' wins ' + state.score[0] + '-' + state.score[1] + '!', 3600000);
-      } else {
-        resetKickoff(1 - state.lastGoalTeam);
-      }
+    if (state.goalTimer <= 0) resetKickoff(1 - state.lastGoalTeam);
+    return;
+  }
+  if (state.phase === 'paused') {
+    if (state.pausedTeam != null) applyFreeMovement(dt, state.pausedTeam);
+    if (Date.now() >= state.pauseDeadline) { resumePlay(); message('Resuming'); }
+    return;
+  }
+  if (state.phase === 'halftime') {
+    applySetupMovement(dt);
+    if (Date.now() >= state.halftimeDeadline) {
+      state.halfDeadline = Date.now() + settings.halfDuration * 1000;
+      resetKickoff(state.firstKickoffTeam === 0 ? 1 : 0, false);
+      message('Second half — ' + teams[state.currentTeam].name + ' kicks off');
     }
     return;
   }
@@ -425,70 +504,39 @@ function handleRemote(team, msg) {
       break;
     }
     case 'select': {
-      if (state.phase === 'turn' && state.currentTeam === team && state.mode === 'move' && state.moveStart && state.selected[team] != null) {
+      if (state.phase === 'turn' && state.currentTeam === team && state.moveStart && state.selected[team] != null) {
         const p = teams[team].players[state.selected[team]];
         p.x = state.moveStart.x; p.y = state.moveStart.y;
+        state.moveStart = null; state.moveRadius = 0;
       }
       const n = clamp(Math.floor(msg.n) || 0, 0, 4);
       state.selected[team] = n;
-      if (state.phase === 'turn' && state.currentTeam === team) {
-        state.mode = null; state.moveStart = null; state.aim = null;
-      }
+      state.aim = null;
       break;
     }
-    case 'mode': {
+    case 'joyStart': {
       if (state.phase !== 'turn' || state.currentTeam !== team) break;
-      const m = msg.mode;
-      if (m === 'move') {
-        const idx = state.selected[team];
-        if (idx == null) break;
-        if (state.movesUsed >= MAX_MOVES) { message('No moves left'); break; }
-        if (state.movedPlayers.includes(idx)) { message('That player already moved'); break; }
-        state.mode = 'move';
-        const p = teams[team].players[idx];
-        state.moveStart = { x: p.x, y: p.y };
-        const sp = p.stats.speed;
-        state.moveRadius = MOVE_RADIUS * (sp >= 90 ? 1.0 : Math.max(0.3, sp / 100));
-        state.aim = null;
-      } else if (m === 'kick') {
-        if (state.kicked || state.selected[team] == null) break;
-        if (!playerInRange(team, state.selected[team])) { message('Too far from the ball'); break; }
-        state.mode = 'kick';
-        state.moveStart = null;
-        state.aim = null;
-      } else {
-        state.mode = null; state.moveStart = null; state.aim = null;
-      }
+      const idx = state.selected[team];
+      if (idx == null) break;
+      if (state.movesUsed >= settings.maxMoves) { message('No moves left'); break; }
+      if (state.movedPlayers.includes(idx)) { message('That player already moved'); break; }
+      const p = teams[team].players[idx];
+      state.moveStart = { x: p.x, y: p.y };
+      const sp = p.stats.speed;
+      state.moveRadius = MOVE_RADIUS * (sp >= 90 ? 1.0 : Math.max(0.3, sp / 100));
       break;
     }
     case 'joy': {
       const dx = clamp(msg.dx, -1, 1);
       const dy = clamp(msg.dy, -1, 1);
       state.joy[team] = { dx, dy };
-      if (state.phase === 'turn' && state.currentTeam === team && state.mode === 'kick' && state.selected[team] != null) {
-        const mag = Math.hypot(dx, dy);
-        state.aim = { team, player: state.selected[team], dx, dy, power: Math.min(mag, 1) };
-      }
       break;
     }
     case 'joyRelease': {
-      const j = state.joy[team];
       state.joy[team] = null;
-      state.aim = null;
-      if (state.phase !== 'turn' || state.currentTeam !== team) break;
-      if (state.mode === 'kick') {
-        if (j) {
-          const mag = Math.hypot(j.dx, j.dy);
-          if (mag > 0.08 && state.selected[team] != null) {
-            const idx = state.selected[team];
-            if (playerInRange(team, idx)) doKick(team, idx, j.dx / mag, j.dy / mag, Math.min(mag, 1));
-            else message('Too far from the ball');
-          }
-        }
-        state.mode = null; state.moveStart = null;
-      } else if (state.mode === 'move') {
+      if (state.phase === 'turn' && state.currentTeam === team && state.moveStart) {
         const idx = state.selected[team];
-        if (idx != null && state.moveStart) {
+        if (idx != null) {
           const p = teams[team].players[idx];
           const dist = Math.hypot(p.x - state.moveStart.x, p.y - state.moveStart.y);
           if (dist > 2) {
@@ -499,22 +547,59 @@ function handleRemote(team, msg) {
             p.x = state.moveStart.x; p.y = state.moveStart.y;
           }
         }
-        state.mode = null; state.moveStart = null;
       }
+      state.moveStart = null; state.moveRadius = 0;
+      break;
+    }
+    case 'aim': {
+      if (state.phase !== 'turn' || state.currentTeam !== team) break;
+      if (state.kicked || state.selected[team] == null) break;
+      if (!playerInRange(team, state.selected[team])) break;
+      const dx = clamp(msg.dx, -1, 1);
+      const dy = clamp(msg.dy, -1, 1);
+      const mag = Math.hypot(dx, dy);
+      state.aim = { team, player: state.selected[team], dx, dy, power: Math.min(mag, 1) };
+      break;
+    }
+    case 'aimRelease': {
+      if (state.phase !== 'turn' || state.currentTeam !== team) { state.aim = null; break; }
+      const a = state.aim;
+      state.aim = null;
+      if (!a || state.kicked) break;
+      const mag = Math.hypot(a.dx, a.dy);
+      if (mag > 0.08 && state.selected[team] != null) {
+        const idx = state.selected[team];
+        if (playerInRange(team, idx)) doKick(team, idx, a.dx / mag, a.dy / mag, Math.min(mag, 1));
+        else message('Too far from the ball');
+      }
+      break;
+    }
+    case 'pause': {
+      if (state.phase !== 'turn' || state.currentTeam !== team) break;
+      if (state.pausesLeft[team] <= 0) { message('No pauses left'); break; }
+      state.pausesLeft[team]--;
+      state.pausedTeam = team;
+      state.pauseStart = Date.now();
+      state.pauseDeadline = Date.now() + settings.pauseTime * 1000;
+      state.phase = 'paused';
+      state.aim = null; state.moveStart = null; state.moveRadius = 0; state.joy[team] = null;
+      message(teams[team].name + ' paused — re-strategize');
+      break;
+    }
+    case 'resume': {
+      if (state.phase === 'paused' && state.pausedTeam === team) resumePlay();
       break;
     }
     case 'cancel': {
       if (state.phase !== 'turn' || state.currentTeam !== team) break;
       state.joy[team] = null;
-      if (state.mode === 'kick') {
-        state.mode = null; state.aim = null;
-      } else if (state.mode === 'move') {
+      if (state.moveStart) {
         const idx = state.selected[team];
-        if (idx != null && state.moveStart) {
+        if (idx != null) {
           teams[team].players[idx].x = state.moveStart.x;
           teams[team].players[idx].y = state.moveStart.y;
         }
-        state.mode = null; state.moveStart = null;
+        state.moveStart = null; state.moveRadius = 0;
       } else if (state.moveHistory.length > 0) {
         const last = state.moveHistory.pop();
         const p = teams[team].players[last.idx];
@@ -536,6 +621,22 @@ function handleRemote(team, msg) {
       if (state.phase === 'setup') { state.ready[team] = true; message(teams[team].name + ' ready'); }
       break;
     }
+    case 'setSettings': {
+      const s = msg.settings || {};
+      if (typeof s.turnTime === 'number') settings.turnTime = clamp(Math.round(s.turnTime), 5, 120);
+      if (typeof s.setupTime === 'number') settings.setupTime = clamp(Math.round(s.setupTime), 10, 600);
+      if (typeof s.halfDuration === 'number') settings.halfDuration = clamp(Math.round(s.halfDuration), 15, 600);
+      if (typeof s.halves === 'number') settings.halves = clamp(Math.round(s.halves), 1, 10);
+      if (typeof s.halftimeTime === 'number') settings.halftimeTime = clamp(Math.round(s.halftimeTime), 5, 300);
+      if (typeof s.pauseTime === 'number') settings.pauseTime = clamp(Math.round(s.pauseTime), 5, 120);
+      if (typeof s.pauses === 'number') settings.pauses = clamp(Math.round(s.pauses), 0, 10);
+      if (typeof s.statMin === 'number') settings.statMin = clamp(Math.round(s.statMin), 0, 90);
+      if (typeof s.statTotalMin === 'number') settings.statTotalMin = clamp(Math.round(s.statTotalMin), 80, 400);
+      if (typeof s.statTotalMax === 'number') settings.statTotalMax = clamp(Math.round(s.statTotalMax), settings.statTotalMin, 400);
+      if (typeof s.maxMoves === 'number') settings.maxMoves = clamp(Math.round(s.maxMoves), 1, 5);
+      message('Settings saved', 1500);
+      break;
+    }
   }
 }
 
@@ -547,8 +648,13 @@ function boardState() {
     score: state.score,
     names: [teams[0].name, teams[1].name],
     currentTeam: state.currentTeam,
+    half: state.half,
+    pausedBy: state.pausedTeam,
+    halfMs: (state.phase === 'turn' || state.phase === 'simulate') ? Math.max(0, state.halfDeadline - Date.now()) : 0,
     turnMs: state.phase === 'turn' ? Math.max(0, state.turnDeadline - Date.now()) : 0,
     setupMs: (state.phase === 'setup' && state.setupDeadline > 0) ? Math.max(0, state.setupDeadline - Date.now()) : 0,
+    pauseMs: state.phase === 'paused' ? Math.max(0, state.pauseDeadline - Date.now()) : 0,
+    halftimeMs: state.phase === 'halftime' ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
     waiting: state.phase === 'setup' && !(connected[0] && connected[1]),
     isKickoff: state.isKickoff,
     ball: { x: state.ball.x, y: state.ball.y, angle: state.ball.angle },
@@ -558,10 +664,12 @@ function boardState() {
     ],
     selected: state.selected,
     rerollsLeft: state.rerollsLeft,
+    pausesLeft: state.pausesLeft,
     aim: state.aim,
-    move: (state.mode === 'move' && state.moveStart && !state.isKickoff) ? { x: state.moveStart.x, y: state.moveStart.y, r: state.moveRadius } : null,
+    move: (state.moveStart && !state.isKickoff) ? { x: state.moveStart.x, y: state.moveStart.y, r: state.moveRadius } : null,
     connected,
     ready: state.ready,
+    settings: { ...settings },
     message: activeMessage(),
   };
 }
@@ -574,17 +682,26 @@ function remoteStatus(team) {
     names: [teams[0].name, teams[1].name],
     phase: state.phase,
     yourTurn: state.phase === 'turn' && state.currentTeam === team,
+    half: state.half,
+    pausedBy: state.pausedTeam,
+    paused: state.phase === 'paused' && state.pausedTeam === team,
+    halfMs: (state.phase === 'turn' || state.phase === 'simulate') ? Math.max(0, state.halfDeadline - Date.now()) : 0,
+    halfTotal: settings.halfDuration * 1000,
     turnMs: state.phase === 'turn' ? Math.max(0, state.turnDeadline - Date.now()) : 0,
-    turnTotal: TURN_TIME * 1000,
+    turnTotal: settings.turnTime * 1000,
     setupMs: (state.phase === 'setup' && state.setupDeadline > 0) ? Math.max(0, state.setupDeadline - Date.now()) : 0,
-    setupTotal: SETUP_TIME * 1000,
+    setupTotal: settings.setupTime * 1000,
+    pauseMs: state.phase === 'paused' ? Math.max(0, state.pauseDeadline - Date.now()) : 0,
+    pauseTotal: settings.pauseTime * 1000,
+    halftimeMs: state.phase === 'halftime' ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
     waiting: state.phase === 'setup' && !(connected[0] && connected[1]),
     score: state.score,
     selected: idx,
     playerNames: teams[team].players.map(p => p.name),
     rerollsLeft: state.rerollsLeft[team],
+    pausesLeft: state.pausesLeft[team],
     ready: state.ready[team],
-    movesLeft: MAX_MOVES - state.movesUsed,
+    movesLeft: settings.maxMoves - state.movesUsed,
     movedPlayers: state.movedPlayers,
     kicked: state.kicked,
     inRange: playerInRange(team, idx),
@@ -637,6 +754,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'reset' && ws.role === 'board') { state = newState(); message('New match — place your players'); return; }
+    if (msg.type === 'setSettings' && ws.role === 'board') { handleRemote(-1, msg); return; }
     if (ws.role === 'remote' && ws.team != null) handleRemote(ws.team, msg);
   });
   ws.on('close', () => {
@@ -649,7 +767,10 @@ function broadcast() {
   const bs = boardState();
   for (const ws of sockets) {
     if (ws.role === 'board') send(ws, bs);
-    else if (ws.role === 'remote' && ws.team != null) send(ws, remoteStatus(ws.team));
+    else if (ws.role === 'remote' && ws.team != null) {
+      send(ws, bs);
+      send(ws, remoteStatus(ws.team));
+    }
   }
 }
 
