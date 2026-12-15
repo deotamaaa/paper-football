@@ -19,6 +19,8 @@ const playerNameWrap = document.getElementById('playerNameWrap');
 const playerNameInput = document.getElementById('playerNameInput');
 const playerNameLabel = document.getElementById('playerNameLabel');
 const mirror = document.getElementById('mirror');
+const playerListEl = document.getElementById('playerList');
+const playerListBody = document.getElementById('playerListBody');
 const mctx = mirror.getContext('2d');
 const joyMove = document.getElementById('joyMove');
 const knobMove = document.getElementById('knobMove');
@@ -33,6 +35,7 @@ const btnSkip = document.getElementById('btnSkip');
 const btnReady = document.getElementById('btnReady');
 const btnReroll = document.getElementById('btnReroll');
 const btnFree = document.getElementById('btnFree');
+const btnStopPhone = document.getElementById('btnStopPhone');
 const pbtns = Array.from(document.querySelectorAll('.pbtn'));
 
 const MW = 1000, MH = 640;
@@ -142,8 +145,49 @@ function connect() {
 }
 connect();
 
+// ---------------- player list (right side, during match) ----------------
+let lastListSig = '';
+function escHtml(v) {
+  return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function starStr(st) {
+  const avg = (st.power + st.speed + st.accuracy + st.toughness) / 4;
+  const n = Math.max(1, Math.min(5, Math.round(avg / 20)));
+  return '★'.repeat(n) + '☆'.repeat(5 - n);
+}
+function renderPlayerList(s) {
+  if (!playerListEl || !playerListBody) return;
+  if (s.phase === 'setup') { playerListEl.style.display = 'none'; lastListSig = ''; return; }
+  playerListEl.style.display = 'block';
+  const sig = JSON.stringify([s.names[team], s.teamColors && s.teamColors[team], s.users && s.users[team],
+    s.selectedSlots && s.selectedSlots[team], s.players[team].map(p => [p.name, p.stats])]);
+  if (sig === lastListSig) return;
+  lastListSig = sig;
+  let html = '';
+  for (let t = team; t <= team; t++) {
+    const tc = (s.teamColors && s.teamColors[t]) || {};
+    const color = tc.color || '#888888';
+    html += `<div class="plTeam" style="--c:${color}">${escHtml(s.names[t])}</div>`;
+    const users = (s.users && s.users[t]) || [];
+    if (users.length) {
+      html += `<div class="plUsers">${users.map(u => escHtml(u.name || ('P' + (u.slot + 1)))).join(' · ')}</div>`;
+    }
+    const selList = (s.selectedSlots && s.selectedSlots[t]) || [s.selected ? s.selected[t] : -1];
+    s.players[t].forEach((p, i) => {
+      const nm = p.name || ('P' + (i + 1));
+      const st = p.stats;
+      html += `<div class="plRow${selList.includes(i) ? ' sel' : ''}" style="--c:${color}">`
+        + `<span class="plDot"></span><span class="plName">${i + 1}. ${escHtml(nm)}</span>`
+        + `<span class="plStar">${starStr(st)}</span></div>`
+        + `<div class="plStats">PWR ${st.power} · SPD ${st.speed} · ACC ${st.accuracy} · TGH ${st.toughness}</div>`;
+    });
+  }
+  playerListBody.innerHTML = html;
+}
+
 // ---------------- mini mirror ----------------
 function drawMirror(s) {
+  renderPlayerList(s);
   mctx.clearRect(0, 0, MW, MH);
   mctx.fillStyle = '#e9dfc7';
   mctx.fillRect(0, 0, MW, MH);
@@ -204,7 +248,7 @@ function drawMirror(s) {
     }
   }
 
-  if (s.phase !== 'setup') {
+  if (s.phase !== 'setup' || s.waiting) {
     const bh = s.ball.h || 0;
     const br = 9 + Math.min(bh * 0.05, 7);
     mctx.fillStyle = `rgba(0,0,0,${Math.max(0.05, 0.18 - bh * 0.0012)})`;
@@ -271,7 +315,7 @@ function onStatus(s) {
   let rem = 0, total = 1, showTimer = false;
   if (s.phase === 'setup') {
     if (s.waiting) {
-      turnText = 'Waiting for players…';
+      turnText = 'Waiting for players… · free ball — kick around!';
     } else if (s.timersEnabled === false) {
       turnText = `Setup${s.ready ? ' · ready ✓' : ' · timers off'}`;
     } else {
@@ -331,6 +375,7 @@ function onStatus(s) {
   btnPause.textContent = 'Pause (' + s.pausesLeft + ')';
   btnResume.style.display = inPause ? '' : 'none';
   btnCancel.style.display = inTurn ? '' : 'none';
+  btnCancel.disabled = !inTurn || s.canCancel === false;
   btnSkip.style.display = inTurn ? '' : 'none';
   btnReady.style.display = (inSetup || inHalftime || inKickoff) ? '' : 'none';
   btnReroll.style.display = inSetup ? '' : 'none';
@@ -342,11 +387,15 @@ function onStatus(s) {
     btnFree.style.display = (inSetup || s.freeMatch || s.phase === 'gameover') ? '' : 'none';
     btnFree.textContent = s.freeMatch ? 'Restart free' : 'Free match';
   }
+  if (btnStopPhone) {
+    btnStopPhone.style.display = (s.phase !== 'setup' && s.phase !== 'gameover') ? '' : 'none';
+  }
 
   // joysticks
   const moveActive = inTurn || inSetup || inPause || inHalftime || inKickoff;
   joyMove.classList.toggle('disabled', !(moveActive && s.canMove !== false));
-  const shootActive = inTurn && s.inRange && !s.kicked;
+  const warmup = s.phase === 'setup' && s.waiting;
+  const shootActive = ((inTurn || warmup) && s.inRange && !s.kicked);
   [btnLand, btnLob].forEach(b => { if (b) b.classList.toggle('disabled', !shootActive); });
   if (joyCam) joyCam.classList.toggle('disabled', s.canRotateCam === false);
 
@@ -405,6 +454,7 @@ btnSkip.addEventListener('click', () => send({ type: 'skip' }));
 btnReady.addEventListener('click', () => send({ type: 'ready' }));
 btnReroll.addEventListener('click', () => send({ type: 'reroll' }));
 if (btnFree) btnFree.addEventListener('click', () => send({ type: 'freeMatch' }));
+if (btnStopPhone) btnStopPhone.addEventListener('click', () => send({ type: 'stopMatch' }));
 
 // ---- joysticks ----
 function joyVector(joyEl, e) {

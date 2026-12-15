@@ -24,6 +24,10 @@ const joinPanel = document.getElementById('join');
 const btnAgain = document.getElementById('btnAgain');
 const btnSettings = document.getElementById('btnSettings');
 const btnFree = document.getElementById('btnFree');
+const btnStop = document.getElementById('btnStop');
+const btnMatch = document.getElementById('btnMatch');
+const matchMenu = document.getElementById('matchMenu');
+const btnJoinToggle = document.getElementById('btnJoinToggle');
 const btnShare = document.getElementById('btnShare');
 const btnSaveSettings = document.getElementById('btnSaveSettings');
 const settingsPanel = document.getElementById('settingsPanel');
@@ -50,6 +54,7 @@ const colorInputs = [
 ];
 const timersEnabledInput = document.getElementById('setTimersEnabled');
 const modeInput = document.getElementById('setMode');
+const botInputs = [0, 1, 2, 3].map(i => document.getElementById('setBot' + i));
 const DURATION_KEYS = new Set(['turnTime', 'setupTime', 'halfDuration', 'halftimeTime', 'kickoffTime', 'pauseTime']);
 
 function fmtMS(sec) {
@@ -73,6 +78,8 @@ let latest = null;
 let lastRosterSig = null;
 let ws;
 let amMaster = false;
+let joinVisible = true;
+let lastRoomFull = false;
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}`);
@@ -161,8 +168,8 @@ function updateMasterUI() {
     elMasterBadge.textContent = amMaster ? '★ Room Master' : 'Spectator';
     elMasterBadge.className = 'badge' + (amMaster ? ' master' : '');
   }
-  [btnSettings, btnFree, btnAgain, btnSaveSettings].forEach(b => { if (b) b.disabled = !amMaster; });
-  if (!amMaster) settingsPanel.style.display = 'none';
+  [btnSettings, btnFree, btnAgain, btnSaveSettings, btnStop, btnMatch].forEach(b => { if (b) b.disabled = !amMaster; });
+  if (!amMaster) { settingsPanel.style.display = 'none'; if (matchMenu) matchMenu.style.display = 'none'; }
 }
 
 async function copyText(t) {
@@ -186,6 +193,23 @@ if (btnShare) btnShare.addEventListener('click', async () => {
 });
 
 btnAgain.addEventListener('click', () => ws.send(JSON.stringify({ type: 'reset' })));
+if (btnStop) btnStop.addEventListener('click', () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stopMatch' })); });
+
+function applyJoinVisibility() {
+  const shown = joinVisible && !lastRoomFull;
+  joinPanel.style.display = shown ? 'flex' : 'none';
+  if (btnJoinToggle) btnJoinToggle.textContent = shown ? 'Hide QR' : 'Show QR';
+}
+if (btnJoinToggle) btnJoinToggle.addEventListener('click', () => { joinVisible = !joinVisible; applyJoinVisibility(); });
+
+if (btnMatch && matchMenu) {
+  btnMatch.addEventListener('click', () => {
+    const open = matchMenu.style.display !== 'flex';
+    matchMenu.style.display = open ? 'flex' : 'none';
+    if (open) settingsPanel.style.display = 'none';
+  });
+  matchMenu.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { matchMenu.style.display = 'none'; }));
+}
 if (btnFree) btnFree.addEventListener('click', () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'freeMatch' })); });
 btnSettings.addEventListener('click', () => {
   if (!amMaster) return;
@@ -206,6 +230,7 @@ btnSaveSettings.addEventListener('click', () => {
   }
   if (timersEnabledInput) s.timersEnabled = timersEnabledInput.checked;
   if (modeInput) s.mode = modeInput.value;
+  s.botSlots = botInputs.map(inp => inp ? inp.value : 'human');
   s.teamColors = colorInputs.map((inp, i) => inp ? inp.value : TEAMS[i].color);
   sendSettings(s);
 });
@@ -226,6 +251,7 @@ function fillSettings(s) {
   }
   if (timersEnabledInput && typeof s.timersEnabled === 'boolean') timersEnabledInput.checked = s.timersEnabled;
   if (modeInput && (s.mode === '1v1' || s.mode === '2v2')) modeInput.value = s.mode;
+  if (Array.isArray(s.botSlots)) s.botSlots.forEach((v, i) => { if (botInputs[i]) botInputs[i].value = v; });
 }
 
 function fillTeamColors(s) {
@@ -301,10 +327,14 @@ function updateHud(s) {
   elName1.textContent = s.names[1] + cntTxt(1);
 
   if (btnFree) btnFree.textContent = s.freeMatch ? 'Restart free match' : 'Free match';
+  if (btnStop) {
+    btnStop.style.display = s.phase === 'setup' ? 'none' : '';
+    btnStop.disabled = !amMaster || s.phase === 'setup';
+  }
 
   const timersOff = !!(s.settings && s.settings.timersEnabled === false);
   let turn;
-  if (s.phase === 'setup') turn = s.waiting ? 'Waiting for players…' : (timersOff ? 'Setup · timers off' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`);
+  if (s.phase === 'setup') turn = s.waiting ? 'Waiting for players… · free ball — kick around!' : (timersOff ? 'Setup · timers off' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`);
   else if (s.phase === 'turn') turn = s.freeMatch ? `Free match · ${s.names[s.currentTeam]}'s turn` : (timersOff ? `${s.names[s.currentTeam]}'s turn` : `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s — ${s.names[s.currentTeam]}'s turn · ${Math.ceil(s.turnMs / 1000)}s`);
   else if (s.phase === 'simulate') turn = s.freeMatch ? 'Free match · ball rolling' : (timersOff ? 'Ball rolling' : `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s`);
   else if (s.phase === 'goal') turn = 'GOAL!';
@@ -323,8 +353,8 @@ function updateHud(s) {
   elDot0.className = 'dot red' + (s.connected[0] ? ' on' : '');
   elDot1.className = 'dot blue' + (s.connected[1] ? ' on' : '');
 
-  const roomFull = counts[0] >= maxPt && counts[1] >= maxPt;
-  joinPanel.style.display = roomFull ? 'none' : 'flex';
+  lastRoomFull = counts[0] >= maxPt && counts[1] >= maxPt;
+  applyJoinVisibility();
 
   renderRosters(s);
 }
@@ -433,7 +463,7 @@ function drawGoals() {
 }
 
 function drawBall() {
-  if (!latest || latest.phase === 'setup') return;
+  if (!latest || (latest.phase === 'setup' && !latest.waiting)) return;
   const b = latest.ball;
   const bh = b.h || 0;
   const r = BALL_R + Math.min(bh * 0.08, 11);

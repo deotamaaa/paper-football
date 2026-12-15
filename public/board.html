@@ -110,6 +110,24 @@
   #btnView { background: #6a4c93; border-color: #9b7bd0; }
   #btnFree { background: #7a5c1e; border-color: #d9a441; }
   #btnShare { background: #2f5e8a; border-color: #4a86b8; }
+  #btnStop { background: #8a3324; border-color: #e4572e; }
+  #btnMatch { background: #3a4a58; border-color: #7d94a8; color: #fff; font-weight: 700; }
+  #btnJoinToggle {
+    position: fixed; top: 10px; right: 10px; z-index: 60;
+    font-size: 12px; padding: 6px 12px; border-radius: 8px;
+    background: #3a4a58; border: 1px solid #55677a; color: #f3ead6; cursor: pointer;
+  }
+  #matchWrap { position: relative; }
+  #matchMenu {
+    position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%);
+    z-index: 60; display: none; flex-direction: column; gap: 8px;
+    background: rgba(20,28,36,0.97); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px; padding: 10px; min-width: 190px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  }
+  #matchMenu button { width: 100%; white-space: nowrap; }
+  .sgroup { border-top: 1px solid rgba(255,255,255,0.08); padding: 6px 0; }
+  .sgroup summary { cursor: pointer; font-weight: 700; color: #f0d9a8; font-size: 14px; margin: 2px 0 6px; }
   #btnRosters { background: #3a4a58; display: none; }
   #btnCamera { background: #3a4a58; display: none; }
   #btnRotateCam { background: #3a4a58; display: none; }
@@ -193,6 +211,8 @@
     </div>
   </div>
 
+  <button id="btnJoinToggle" type="button" title="Hide / show the join QR panel">Hide QR</button>
+
   <div id="layout">
     <div id="roster0" class="roster" style="--c:#e4572e"></div>
     <div id="stage">
@@ -208,29 +228,51 @@
     <button id="btnRosters" title="Show / hide rosters (R)">Rosters</button>
     <button id="btnShare" title="Copy the spectator watch link">Share watch link</button>
     <button id="btnSettings">Settings</button>
-    <button id="btnFree">Free match</button>
-    <button id="btnAgain">New match</button>
+    <div id="matchWrap">
+      <button id="btnMatch" title="Match actions: new / free / stop">Match ▾</button>
+      <div id="matchMenu" style="display:none">
+        <button id="btnAgain">New match</button>
+        <button id="btnFree">Free match</button>
+      </div>
+    </div>
+    <button id="btnStop">Stop match</button>
   </div>
 
   <div id="settingsPanel" style="display:none">
     <h2>Settings</h2>
-    <div class="srow"><label>Enable timers</label><input id="setTimersEnabled" type="checkbox"></div>
-    <div class="srow"><label>Turn timer (m:ss)</label><input id="setTurn" type="text" inputmode="numeric" placeholder="0:20"></div>
-    <div class="srow"><label>Setup timer (m:ss)</label><input id="setSetup" type="text" inputmode="numeric" placeholder="1:30"></div>
-    <div class="srow"><label>Half duration (m:ss)</label><input id="setHalf" type="text" inputmode="numeric" placeholder="1:30"></div>
-    <div class="srow"><label>Halves</label><input id="setHalves" type="number" min="1" max="10"></div>
-    <div class="srow"><label>Goals to win</label><input id="setWinScore" type="number" min="1" max="99"></div>
-    <div class="srow"><label>Match mode</label><select id="setMode"><option value="1v1">1v1 — 2 phones</option><option value="2v2">2v2 — 4 phones</option></select></div>
-    <div class="srow"><label>Halftime reposition (m:ss)</label><input id="setHalftime" type="text" inputmode="numeric" placeholder="1:00"></div>
-    <div class="srow"><label>Kickoff setup (m:ss)</label><input id="setKickoff" type="text" inputmode="numeric" placeholder="0:20"></div>
-    <div class="srow"><label>Pause duration (m:ss)</label><input id="setPauseTime" type="text" inputmode="numeric" placeholder="0:30"></div>
-    <div class="srow"><label>Pauses per team</label><input id="setPauses" type="number" min="0" max="10"></div>
-    <div class="srow"><label>Stat floor</label><input id="setStatMin" type="number" min="0" max="90"></div>
-    <div class="srow"><label>Stat total min</label><input id="setTotMin" type="number" min="80" max="400"></div>
-    <div class="srow"><label>Stat total max</label><input id="setTotMax" type="number" min="80" max="400"></div>
-    <div class="srow"><label>Max moves</label><input id="setMaxMoves" type="number" min="1" max="5"></div>
-    <div class="srow"><label>Team A color</label><input id="setTeamColor0" type="color" value="#e4572e"></div>
-    <div class="srow"><label>Team B color</label><input id="setTeamColor1" type="color" value="#3b7dd8"></div>
+    <details class="sgroup" open>
+      <summary>Match &amp; timers</summary>
+      <div class="srow"><label>Enable timers</label><input id="setTimersEnabled" type="checkbox"></div>
+      <div class="srow"><label>Turn timer (m:ss)</label><input id="setTurn" type="text" inputmode="numeric" placeholder="0:20"></div>
+      <div class="srow"><label>Setup timer (m:ss)</label><input id="setSetup" type="text" inputmode="numeric" placeholder="1:30"></div>
+      <div class="srow"><label>Half duration (m:ss)</label><input id="setHalf" type="text" inputmode="numeric" placeholder="1:30"></div>
+      <div class="srow"><label>Halves</label><input id="setHalves" type="number" min="1" max="10"></div>
+      <div class="srow"><label>Goals to win</label><input id="setWinScore" type="number" min="1" max="99"></div>
+      <div class="srow"><label>Match mode</label><select id="setMode"><option value="1v1">1v1 — 2 phones</option><option value="2v2">2v2 — 4 phones</option></select></div>
+      <div class="srow"><label>Halftime reposition (m:ss)</label><input id="setHalftime" type="text" inputmode="numeric" placeholder="1:00"></div>
+      <div class="srow"><label>Kickoff setup (m:ss)</label><input id="setKickoff" type="text" inputmode="numeric" placeholder="0:20"></div>
+    </details>
+    <details class="sgroup" open>
+      <summary>Bots</summary>
+      <div class="srow"><label>Bot A1</label><select id="setBot0"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
+      <div class="srow"><label>Bot A2</label><select id="setBot1"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
+      <div class="srow"><label>Bot B1</label><select id="setBot2"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
+      <div class="srow"><label>Bot B2</label><select id="setBot3"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
+    </details>
+    <details class="sgroup">
+      <summary>Pauses &amp; moves</summary>
+      <div class="srow"><label>Pause duration (m:ss)</label><input id="setPauseTime" type="text" inputmode="numeric" placeholder="0:30"></div>
+      <div class="srow"><label>Pauses per team</label><input id="setPauses" type="number" min="0" max="10"></div>
+      <div class="srow"><label>Max moves</label><input id="setMaxMoves" type="number" min="1" max="5"></div>
+    </details>
+    <details class="sgroup">
+      <summary>Stats &amp; colours</summary>
+      <div class="srow"><label>Stat floor</label><input id="setStatMin" type="number" min="0" max="90"></div>
+      <div class="srow"><label>Stat total min</label><input id="setTotMin" type="number" min="80" max="400"></div>
+      <div class="srow"><label>Stat total max</label><input id="setTotMax" type="number" min="80" max="400"></div>
+      <div class="srow"><label>Team A color</label><input id="setTeamColor0" type="color" value="#e4572e"></div>
+      <div class="srow"><label>Team B color</label><input id="setTeamColor1" type="color" value="#3b7dd8"></div>
+    </details>
     <button id="btnSaveSettings">Save</button>
   </div>
 

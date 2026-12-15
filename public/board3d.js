@@ -744,7 +744,7 @@ function updatePlayers(dt, time) {
 function updateBall(dt) {
   const s = latest;
   if (!s || !ball.cur) return;
-  ball.mesh.visible = s.phase !== 'setup';
+  ball.mesh.visible = !(s.phase === 'setup' && !s.waiting);
   const k = 1 - Math.exp(-30 * dt);
   const ox = ball.cur.x, oy = ball.cur.y;
   ball.cur.x += (ball.target.x - ball.cur.x) * k;

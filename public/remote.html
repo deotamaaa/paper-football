@@ -45,6 +45,7 @@
   #mirror { width: 100%; height: auto; display: block; border-radius: 8px; border: 2px solid #55677a; background: #f4ecd8; }
 
   #status {
+    position: relative;
     width: 100%; max-width: 420px;
     background: #1f2f3b; border-radius: 12px;
     padding: 8px 14px; margin: 8px 0;
@@ -59,6 +60,23 @@
   #timerWrap { height: 7px; background: #16222c; border-radius: 4px; overflow: hidden; margin: 3px 0; }
   #timerBar { height: 100%; width: 100%; background: var(--accent); transition: width 0.1s linear; }
   #msg { min-height: 16px; font-size: 13px; color: #ffd76a; margin-top: 2px; }
+
+  #playerList {
+    position: fixed; right: 8px; top: 150px; z-index: 40;
+    width: 152px; max-height: 52vh; overflow-y: auto; touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    background: rgba(18,26,34,0.92); border: 1px solid #55677a; border-radius: 10px;
+    padding: 8px; color: #e8e1d2; font-size: 11px; display: none;
+  }
+  .plTeam { font-weight: 800; color: #fff; border-radius: 6px; padding: 3px 6px; margin: 6px 0 3px; background: var(--c); }
+  .plTeam:first-child { margin-top: 0; }
+  .plUsers { color: #9fb4c8; font-size: 10px; margin: 0 2px 4px; }
+  .plRow { display: flex; align-items: center; gap: 5px; padding: 2px 4px; border-radius: 5px; }
+  .plRow.sel { background: rgba(244,196,48,0.25); outline: 1px solid #f4c430; }
+  .plDot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: 0 0 auto; }
+  .plName { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .plStar { color: #f4c430; font-size: 10px; white-space: nowrap; }
+  .plStats { color: #9aa7b4; font-size: 9px; margin: 0 0 4px 18px; letter-spacing: 0.2px; }
 
   #players { display: flex; gap: 10px; margin: 6px 0 6px; }
   .pbtn {
@@ -121,6 +139,11 @@
   #btnReady { background: #2f7a4d; }
   #btnReroll { background: #2f5e8a; }
   #btnFree { background: #7a5c1e; }
+  #btnStopPhone {
+    position: absolute; top: 8px; right: 8px; z-index: 5;
+    padding: 6px 11px; font-size: 12px; font-weight: 700;
+    background: #8a3324; color: #fff; border: none; border-radius: 8px; cursor: pointer;
+  }
   button.big:disabled { opacity: 0.35; }
 
   /* ---- landscape: field letterboxed into the safe area ---- */
@@ -135,7 +158,7 @@
     position: fixed; top: 0; left: 0; z-index: 30;
     width: calc(100vw - 224px); height: 54px;
     display: flex; align-items: center; gap: 10px;
-    padding: 0 12px; margin: 0;
+    padding: 0 66px 0 12px; margin: 0;
     background: rgba(20,30,40,0.92);
     border-left: none; border-radius: 0;
     white-space: nowrap; overflow: hidden;
@@ -164,6 +187,7 @@
     background: rgba(20,30,40,0.92); border-radius: 8px;
   }
   body.landscape #teamColorInput { width: 40px; height: 24px; }
+  body.landscape #playerList { top: 60px; right: 10px; width: 128px; max-height: 42vh; }
   body.landscape .landNameInput {
     display: block; position: fixed; top: 102px; right: 10px; z-index: 32;
     width: 118px; margin: 0; padding: 6px 8px;
@@ -224,7 +248,10 @@
     <canvas id="mirror" width="1000" height="640"></canvas>
   </div>
 
+  <div id="playerList"><div id="playerListBody"></div></div>
+
   <div id="status">
+    <button id="btnStopPhone" type="button">Stop</button>
     <div id="score">Team A 0 – 0 Team B</div>
     <div id="half"></div>
     <div id="turn">Waiting…</div>
