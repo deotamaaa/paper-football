@@ -92,9 +92,60 @@
     background: #1f2f3b; border: 1px solid #55677a; border-radius: 6px; padding: 5px 8px; text-align: center;
   }
   #btnSaveSettings { margin-top: 10px; background: #b8860b; border: 1px solid #e6b422; }
+  #btnView { background: #6a4c93; border-color: #9b7bd0; }
+  #btnRosters { background: #3a4a58; display: none; }
+
+  /* ---------- 3D mode ---------- */
+  #stage3d { display: none; }
+  #banner3d { display: none; }
+  body.mode-3d { padding: 0; overflow: hidden; }
+  body.mode-3d #stage3d { display: block; position: fixed; inset: 0; z-index: 0; }
+  body.mode-3d #stage { display: none; }
+  body.mode-3d header {
+    position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
+    background: rgba(20,28,36,0.78); padding: 6px 16px 8px; border-radius: 12px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.35); white-space: nowrap;
+  }
+  body.mode-3d #join { position: fixed; top: 86px; left: 50%; transform: translateX(-50%); z-index: 6; }
+  body.mode-3d .roster {
+    position: fixed; top: 86px; z-index: 4; width: 188px;
+    max-height: calc(100vh - 160px); overflow-y: auto;
+    background: rgba(20,28,36,0.82); transition: opacity .25s, transform .25s;
+  }
+  body.mode-3d #roster0 { left: 10px; }
+  body.mode-3d #roster1 { right: 10px; }
+  body.mode-3d.rosters-hidden #roster0 { opacity: 0; transform: translateX(-220px); pointer-events: none; }
+  body.mode-3d.rosters-hidden #roster1 { opacity: 0; transform: translateX(220px); pointer-events: none; }
+  body.mode-3d #controls { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 5; margin: 0; }
+  body.mode-3d #btnRosters { display: inline-block; }
+  body.mode-3d #settingsPanel {
+    position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%); z-index: 6;
+    background: rgba(20,28,36,0.96); max-height: calc(100vh - 160px); overflow-y: auto;
+  }
+  body.mode-3d #banner3d {
+    display: block; position: fixed; top: 22%; left: 50%; transform: translateX(-50%) scale(0.9);
+    z-index: 5; pointer-events: none; text-align: center; opacity: 0; transition: opacity .25s, transform .25s;
+    font-weight: 900; color: #3a2a18; background: #fbf7ee; padding: 10px 26px; border-radius: 6px;
+    box-shadow: 0 8px 26px rgba(0,0,0,0.4); font-size: 22px; rotate: -2deg;
+  }
+  body.mode-3d #banner3d.show { opacity: 1; transform: translateX(-50%) scale(1); }
+  body.mode-3d #banner3d.big { font-size: 64px; letter-spacing: 4px; color: #c0392b; }
+  .lbl3d {
+    font: 700 12px system-ui, sans-serif; color: #3a2a18; background: rgba(251,247,238,0.88);
+    padding: 1px 6px; border-radius: 4px; white-space: nowrap; pointer-events: none;
+    border-bottom: 2px solid var(--c, #999);
+  }
+  .lbl3d.sel { background: #f4c430; }
+  .pct3d { font: 800 14px system-ui, sans-serif; color: #3a2a18; text-shadow: 0 0 3px #fff, 0 0 3px #fff; pointer-events: none; }
 </style>
+<script type="importmap">
+  { "imports": { "three": "./vendor/three.module.js" } }
+</script>
 </head>
 <body>
+  <div id="stage3d"></div>
+  <div id="banner3d"></div>
+
   <header>
     <h1>Paper Football 5v5</h1>
     <div id="status">
@@ -127,6 +178,8 @@
   </div>
 
   <div id="controls">
+    <button id="btnView" title="Toggle 2D / 3D (V)">2D view</button>
+    <button id="btnRosters" title="Show / hide rosters (R)">Rosters</button>
     <button id="btnSettings">Settings</button>
     <button id="btnAgain">New match</button>
   </div>
@@ -148,5 +201,6 @@
   </div>
 
   <script src="board.js"></script>
+  <script type="module" src="board3d.js"></script>
 </body>
 </html>

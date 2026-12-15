@@ -123,7 +123,9 @@ each player's name, 4 stat bars + values, and star rating.
 ### Files
 ```
 server.js            # engine + net
-public/board.html/js # board renderer + rosters
+public/board.html/js # board UI, rosters, 2D renderer, view toggle
+public/board3d.js    # 3D renderer (Three.js)
+public/vendor/       # vendored three.module.js, three.core.js, CSS2DRenderer.js
 public/remote.html/js# phone controller
 phase1/              # archived single-screen prototype
 ```
@@ -148,6 +150,38 @@ phase1/              # archived single-screen prototype
 - **Ball:** crumpled paper ball (circle + seam + rotation dot so spin reads).
 - **Rosters:** side panels in each team's color.
 - **Sound:** not yet (Phase 3).
+
+### 3D board (default view)
+
+The laptop board has two renderers that read the same server state:
+`public/board3d.js` (Three.js, stored in `public/vendor/` so it works offline) and
+the original 2D canvas. Toggle with the **2D/3D view** button or the `V` key
+(saved in localStorage). In 3D the HTML UI floats over the scene. Rosters
+can be hidden with the **Rosters** button or `R`.
+
+- **World:** a paper diorama. Graph-paper field on a wooden table, pencil lines,
+  cardboard walls, folded-paper goals with nets, a crumpled low-poly paper ball.
+  1 world unit = 10 server px.
+- **Players:** a paper triangle folded in half along its vertical centre,
+  standing like a tent card with the spine pointing forward. Team colour
+  outside, white inside, number on both wings, name label floating above.
+- **Facing (client-only):** the kicker faces its aim, a moving player faces its
+  movement, and everyone else faces the ball.
+- **Camera:**
+  - `turn` → third-person over the shoulder of the active team's
+    selected player, facing the opponent's goal (or the live aim direction).
+  - `simulate` → ball-chase cam.
+  - `goal` → low cut behind the net with confetti, then overhead for the kickoff.
+  - `setup`/`halftime`/`paused`/`gameover` → overhead.
+- **Indicators:**
+  - Pencil aim arrow on the ground, coloured by power, with a % label.
+  - Dotted predicted path (server physics without accuracy wobble or
+    player deflections).
+  - Dashed kick-range circle and move-radius ring.
+  - The selected player glows and bobs.
+  - A tackled player does a paper-flick tumble.
+- Phone controls stay field-relative and match the phone's top-down mirror. No
+  protocol changes.
 
 ---
 

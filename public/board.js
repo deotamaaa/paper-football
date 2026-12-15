@@ -60,12 +60,39 @@ function connect() {
       elUrl.href = m.roomUrl;
     } else if (m.type === 'state') {
       latest = m;
+      window.pfLatest = m;
       updateHud(m);
+      window.dispatchEvent(new CustomEvent('pf:state', { detail: m }));
     }
   };
   ws.onclose = () => { elTurn.textContent = 'disconnected — reconnecting…'; setTimeout(connect, 1500); };
 }
 connect();
+
+// ---------------- 2D / 3D view toggle ----------------
+const btnView = document.getElementById('btnView');
+const btnRosters = document.getElementById('btnRosters');
+let viewMode = localStorage.getItem('pf.view') || '3d';
+
+function setView(mode, transient) {
+  viewMode = mode === '2d' ? '2d' : '3d';
+  if (!transient) localStorage.setItem('pf.view', viewMode);
+  document.body.classList.toggle('mode-3d', viewMode === '3d');
+  btnView.textContent = viewMode === '3d' ? '2D view' : '3D view';
+  window.pfView = viewMode;
+  window.dispatchEvent(new CustomEvent('pf:view', { detail: viewMode }));
+}
+window.pfSetView = setView;
+setView(viewMode, true);
+
+btnView.addEventListener('click', () => setView(viewMode === '3d' ? '2d' : '3d'));
+btnRosters.addEventListener('click', () => document.body.classList.toggle('rosters-hidden'));
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'v' || e.key === 'V') setView(viewMode === '3d' ? '2d' : '3d');
+  else if ((e.key === 'r' || e.key === 'R') && viewMode === '3d') document.body.classList.toggle('rosters-hidden');
+});
 
 btnAgain.addEventListener('click', () => ws.send(JSON.stringify({ type: 'reset' })));
 btnSettings.addEventListener('click', () => {
@@ -308,6 +335,7 @@ function drawAim() {
 }
 
 function draw() {
+  if (viewMode === '3d') { requestAnimationFrame(draw); return; }
   drawBackground();
   drawField();
   drawGoals();
