@@ -19,9 +19,10 @@ const wz = (y) => (y - H / 2) * S;
 const FW = W * S, FH = H * S;          // 100 x 64
 const GZ = GOAL_HALF * S;              // goal half width (8)
 const GOAL_DEPTH = 4, GOAL_HEIGHT = 4;
+const LANE_D = 9, LANE_W = 18; // keeper lane on the ground: 90px deep, goal mouth +10px pad each side
 
-// player model dimensions
-const P_H = 4.6, P_A = 0.9, P_B = 1.7;
+// player model dimensions (A-frame sign: height, foot offset along x, half width along z)
+const P_H = 4.6, P_F = 1.9, P_W = 1.7;
 const BALL_WR = BALL_R * S;
 
 const container = document.getElementById('stage3d');
@@ -243,29 +244,34 @@ const SHEET_MX = 60, SHEET_MY = 50; // margin in server px
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(GOAL_DEPTH, GZ * 2).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({ color: '#e9dfc6', roughness: 1 }));
     floor.position.set(x0 + s * GOAL_DEPTH / 2, 0.01, 0); floor.receiveShadow = true; g.add(floor);
+    const lane = new THREE.Mesh(
+      new THREE.PlaneGeometry(LANE_D, LANE_W).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#c83228', transparent: true, opacity: 0.20, depthWrite: false })
+    );
+    lane.position.set(x0 - s * LANE_D / 2, 0.02, 0);
+    g.add(lane);
     scene.add(g);
   }
 }
 
-// ---------------- paper players (half-folded triangles) ----------------
-function wingTexture(color, dark, num, u) {
-  return canvasTex(256, 256, (ctx, w, h) => {
+// ---------------- paper players (A-frame warning-sign boards) ----------------
+function panelTexture(color, dark, num) {
+  return canvasTex(256, 384, (ctx, w, h) => {
     ctx.fillStyle = color;
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 600; i++) {
+    for (let i = 0; i < 900; i++) {
       ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.05})`;
       ctx.fillRect(Math.random() * w, Math.random() * h, 2, 2);
     }
     ctx.strokeStyle = dark;
-    ctx.lineWidth = 6;
-    ctx.strokeRect(3, 3, w - 6, h - 6);
-    ctx.font = 'bold 84px system-ui, sans-serif';
+    ctx.lineWidth = 14;
+    ctx.strokeRect(7, 7, w - 14, h - 14);
+    ctx.font = 'bold 200px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.lineWidth = 8; ctx.strokeStyle = dark;
-    const x = u * w, y = h * (1 - 0.3);
-    ctx.strokeText(String(num), x, y);
+    ctx.lineWidth = 16; ctx.strokeStyle = dark;
+    ctx.strokeText(String(num), w / 2, h * 0.56);
     ctx.fillStyle = '#fff';
-    ctx.fillText(String(num), x, y);
+    ctx.fillText(String(num), w / 2, h * 0.56);
   });
 }
 
@@ -277,12 +283,18 @@ function wingGeometry(verts, uvs) {
   return g;
 }
 
-// spine at the front (+x), wings folded back at ~90 degrees
-const S0 = [P_A, 0, 0], S1 = [P_A, P_H, 0];
-const OL = [-P_A, 0, -P_B], OR = [-P_A, 0, P_B];
-// winding chosen so the front face is the outside of each wing
-const GEO_LEFT = wingGeometry([S0, OL, S1], [[0, 0], [1, 0], [0, 1]]);
-const GEO_RIGHT = wingGeometry([S0, S1, OR], [[1, 0], [1, 1], [0, 0]]);
+// A-frame sign: ridge along z at the top, panels splay down to feet at x = ±P_F.
+// Front panel faces +x (the player's facing), back panel faces -x.
+// Winding keeps each panel's outside as the front face.
+const RIDGE_L = [0, P_H, -P_W], RIDGE_R = [0, P_H, P_W];
+const FRONT_FOOT_L = [P_F, 0, -P_W], FRONT_FOOT_R = [P_F, 0, P_W];
+const BACK_FOOT_L = [-P_F, 0, -P_W], BACK_FOOT_R = [-P_F, 0, P_W];
+const GEO_FRONT = wingGeometry(
+  [RIDGE_L, RIDGE_R, FRONT_FOOT_R, RIDGE_L, FRONT_FOOT_R, FRONT_FOOT_L],
+  [[1, 1], [0, 1], [0, 0], [1, 1], [0, 0], [1, 0]]);
+const GEO_BACK = wingGeometry(
+  [RIDGE_L, BACK_FOOT_R, RIDGE_R, RIDGE_L, BACK_FOOT_L, BACK_FOOT_R],
+  [[0, 1], [1, 0], [1, 1], [0, 1], [0, 0], [1, 0]]);
 const INSIDE_MAT = new THREE.MeshStandardMaterial({ color: '#fbf7ee', roughness: 0.95, side: THREE.BackSide });
 const GLOW_GEO = new THREE.RingGeometry(2.5, 3.1, 40).rotateX(-Math.PI / 2);
 const SHADOW_GEO = new THREE.CircleGeometry(1.0, 3);
@@ -292,20 +304,14 @@ function makePlayer(t, i) {
   const body = new THREE.Group();
   root.add(body);
   const { color, dark } = TEAMS[t];
-  const left = new THREE.MeshStandardMaterial({ map: wingTexture(color, dark, i + 1, 0.36), roughness: 0.85 });
-  const right = new THREE.MeshStandardMaterial({ map: wingTexture(color, dark, i + 1, 0.64), roughness: 0.85 });
-  for (const [geo, mat] of [[GEO_LEFT, left], [GEO_RIGHT, right]]) {
-    const outside = new THREE.Mesh(geo, mat);
+  const panelMat = new THREE.MeshStandardMaterial({ map: panelTexture(color, dark, i + 1), roughness: 0.8 });
+  for (const geo of [GEO_FRONT, GEO_BACK]) {
+    const outside = new THREE.Mesh(geo, panelMat);
     outside.castShadow = true; outside.receiveShadow = true;
     const inside = new THREE.Mesh(geo, INSIDE_MAT);
     inside.receiveShadow = true;
     body.add(outside, inside);
   }
-  // crease line along the spine
-  const crease = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, P_H, 4),
-    new THREE.MeshBasicMaterial({ color: dark }));
-  crease.position.set(P_A, P_H / 2, 0);
-  body.add(crease);
 
   const glow = new THREE.Mesh(GLOW_GEO, new THREE.MeshBasicMaterial({ color: '#f4c430', transparent: true, opacity: 0.85, depthWrite: false }));
   glow.position.y = 0.04;
@@ -321,7 +327,7 @@ function makePlayer(t, i) {
 
   scene.add(root);
   return {
-    root, body, glow, el, label,
+    root, body, glow, el, label, panelMat,
     cur: null, target: null, prevTarget: null,
     vel: { x: 0, y: 0 }, yaw: t === 0 ? 0 : Math.PI,
     tumble: 0, tumbleAxis: new THREE.Vector3(1, 0, 0), wobble: 0,
@@ -488,6 +494,26 @@ let lastStateAt = performance.now();
 let goalCamUntil = 0, overheadHoldUntil = 0, goalSide = 1;
 let bannerTimer = 0;
 let cutCamera = false;
+let appliedColorKey = '';
+
+function applyTeamColors(colors) {
+  if (!Array.isArray(colors) || colors.length < 2) return;
+  const key = JSON.stringify(colors);
+  if (key === appliedColorKey) return;
+  appliedColorKey = key;
+  colors.forEach((tc, t) => {
+    if (!tc || !tc.color || !TEAMS[t]) return;
+    TEAMS[t].color = tc.color;
+    if (tc.dark) TEAMS[t].dark = tc.dark;
+    players[t].forEach((pl, i) => {
+      const old = pl.panelMat.map;
+      pl.panelMat.map = panelTexture(tc.color, tc.dark || TEAMS[t].dark, i + 1);
+      pl.panelMat.needsUpdate = true;
+      if (old) old.dispose();
+      pl.el.style.setProperty('--c', tc.color);
+    });
+  });
+}
 
 function onState(s) {
   const now = performance.now();
@@ -495,6 +521,7 @@ function onState(s) {
   lastStateAt = now;
   prev = latest;
   latest = s;
+  applyTeamColors(s.teamColors);
 
   for (let t = 0; t < 2; t++) {
     for (let i = 0; i < 5; i++) {
@@ -566,6 +593,37 @@ const camDir = new THREE.Vector2(1, 0);
 const chaseDir = new THREE.Vector2(1, 0);
 const OVERHEAD_POS = new THREE.Vector3(0, 76, 54), OVERHEAD_LOOK = new THREE.Vector3(0, 0, 3);
 
+let camMode = window.pfCameraMode || 'auto';
+const orbit = { az: 0, el: 0.9, radius: 95 };
+let camYawOffset = 0; // extra rotation applied to the 3rd-person/chase cams (Rotate cam button / phone CAM joystick)
+let camLift = 0;      // extra camera height from the phone CAM joystick (vertical drag)
+
+function rot2(v, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return new THREE.Vector2(v.x * c - v.y * s, v.x * s + v.y * c);
+}
+
+function orbitTarget() {
+  const s = latest;
+  if (s && s.phase === 'turn') {
+    const pl = players[s.currentTeam][s.selected[s.currentTeam]];
+    if (pl && pl.cur) return new THREE.Vector3(wx(pl.cur.x), 0, wz(pl.cur.y));
+  }
+  if (ball.cur) return new THREE.Vector3(wx(ball.cur.x), 0, wz(ball.cur.y));
+  return new THREE.Vector3(0, 0, 0);
+}
+
+function orbitPose() {
+  const t = orbitTarget();
+  const ce = Math.cos(orbit.el), se = Math.sin(orbit.el);
+  const pos = new THREE.Vector3(
+    t.x + orbit.radius * ce * Math.sin(orbit.az),
+    orbit.radius * se,
+    t.z + orbit.radius * ce * Math.cos(orbit.az)
+  );
+  return [pos, t, 3.5];
+}
+
 function isSelected(s, t, i) {
   if (s.phase === 'setup' || s.phase === 'halftime') return s.selected[t] === i;
   if (s.phase === 'paused') return s.pausedBy === t && s.selected[t] === i;
@@ -574,6 +632,12 @@ function isSelected(s, t, i) {
 }
 
 function cameraTargets(now, dt) {
+  if (camMode === 'overhead') {
+    const p = rot2(new THREE.Vector2(OVERHEAD_POS.x, OVERHEAD_POS.z), camYawOffset);
+    const l = rot2(new THREE.Vector2(OVERHEAD_LOOK.x, OVERHEAD_LOOK.z), camYawOffset);
+    return [new THREE.Vector3(p.x, OVERHEAD_POS.y, p.y), new THREE.Vector3(l.x, OVERHEAD_LOOK.y, l.y), 2.2];
+  }
+  if (camMode === 'orbit') return orbitPose();
   const s = latest;
   if (!s) return [OVERHEAD_POS, OVERHEAD_LOOK, 2.5];
   if (now < goalCamUntil || s.phase === 'goal') {
@@ -585,9 +649,10 @@ function cameraTargets(now, dt) {
       chaseDir.lerp(new THREE.Vector2(ball.vel.x / v, ball.vel.y / v), 1 - Math.exp(-3 * dt)).normalize();
     }
     const bx = wx(ball.cur.x), bz = wz(ball.cur.y);
+    const dir = rot2(chaseDir, camYawOffset);
     return [
-      new THREE.Vector3(bx - chaseDir.x * 12, 6, bz - chaseDir.y * 12),
-      new THREE.Vector3(bx + chaseDir.x * 8, 0.5, bz + chaseDir.y * 8), 3.5,
+      new THREE.Vector3(bx - dir.x * 12, 6 + camLift, bz - dir.y * 12),
+      new THREE.Vector3(bx + dir.x * 8, 0.5 + camLift * 0.25, bz + dir.y * 8), 3.5,
     ];
   }
   if (s.phase === 'turn' && now >= overheadHoldUntil) {
@@ -608,11 +673,12 @@ function cameraTargets(now, dt) {
       camDir.lerp(new THREE.Vector2(tdx, tdy), 1 - Math.exp(-5 * dt));
       if (camDir.lengthSq() < 1e-4) camDir.set(tdx, tdy);
       camDir.normalize();
+      const dir = rot2(camDir, camYawOffset);
       const px = wx(pl.cur.x), pz = wz(pl.cur.y);
-      const side = new THREE.Vector2(-camDir.y, camDir.x); // over-the-shoulder offset
+      const side = new THREE.Vector2(-dir.y, dir.x); // over-the-shoulder offset
       return [
-        new THREE.Vector3(px - camDir.x * 10 + side.x * 1.6, 5.5, pz - camDir.y * 10 + side.y * 1.6),
-        new THREE.Vector3(px + camDir.x * 12, 0.8, pz + camDir.y * 12), 3,
+        new THREE.Vector3(px - dir.x * 10 + side.x * 1.6, 5.5 + camLift, pz - dir.y * 10 + side.y * 1.6),
+        new THREE.Vector3(px + dir.x * 12, 0.8 + camLift * 0.25, pz + dir.y * 12), 3,
       ];
     }
   }
@@ -764,6 +830,62 @@ window.addEventListener('pf:view', (e) => {
   labelRenderer.domElement.style.display = active ? '' : 'none';
   if (active) { resize(); cutCamera = true; }
 });
+
+// Rotate cam: board button steps 45°; the phone CAM joystick sends continuous deltas
+window.addEventListener('pf:camrotate', (e) => {
+  const d = e && e.detail;
+  if (d && typeof d.dx === 'number') {
+    const dx = d.dx || 0, dy = d.dy || 0;
+    if (camMode === 'orbit') {
+      orbit.az -= dx * 0.35;
+      orbit.el = Math.max(0.12, Math.min(1.35, orbit.el - dy * 0.25));
+    } else {
+      camYawOffset += dx * 0.35;
+      camLift = Math.max(-3, Math.min(9, camLift - dy * 2.5));
+    }
+  } else if (camMode === 'orbit') {
+    orbit.az += Math.PI / 4;
+  } else {
+    camYawOffset += Math.PI / 4;
+  }
+});
+
+// camera mode (Auto director / Overhead / Look orbit)
+window.addEventListener('pf:camera', (e) => {
+  camMode = e.detail || 'auto';
+  if (camMode === 'orbit') {
+    const t = orbitTarget();
+    const d = camera.position.clone().sub(t);
+    const len = d.length() || 95;
+    orbit.radius = Math.max(35, Math.min(220, len));
+    orbit.el = Math.max(0.12, Math.min(1.35, Math.asin(Math.max(-1, Math.min(1, d.y / len)))));
+    orbit.az = Math.atan2(d.x, d.z);
+  }
+});
+
+// drag to look around + wheel to zoom (only in Look/orbit mode)
+renderer.domElement.style.touchAction = 'none';
+let orbitDrag = null;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (camMode !== 'orbit') return;
+  try { renderer.domElement.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ }
+  orbitDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!orbitDrag || e.pointerId !== orbitDrag.id) return;
+  const dx = e.clientX - orbitDrag.x, dy = e.clientY - orbitDrag.y;
+  orbitDrag.x = e.clientX; orbitDrag.y = e.clientY;
+  orbit.az -= dx * 0.005;
+  orbit.el = Math.max(0.12, Math.min(1.35, orbit.el - dy * 0.005));
+});
+function endOrbitDrag(e) { if (orbitDrag && e.pointerId === orbitDrag.id) orbitDrag = null; }
+renderer.domElement.addEventListener('pointerup', endOrbitDrag);
+renderer.domElement.addEventListener('pointercancel', endOrbitDrag);
+renderer.domElement.addEventListener('wheel', (e) => {
+  if (camMode !== 'orbit') return;
+  e.preventDefault();
+  orbit.radius = Math.max(35, Math.min(220, orbit.radius * Math.exp(e.deltaY * 0.001)));
+}, { passive: false });
 
 function frame(nowMs) {
   requestAnimationFrame(frame);

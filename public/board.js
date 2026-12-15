@@ -21,6 +21,7 @@ const elName1 = document.getElementById('name1');
 const joinPanel = document.getElementById('join');
 const btnAgain = document.getElementById('btnAgain');
 const btnSettings = document.getElementById('btnSettings');
+const btnFree = document.getElementById('btnFree');
 const btnSaveSettings = document.getElementById('btnSaveSettings');
 const settingsPanel = document.getElementById('settingsPanel');
 const rosterEls = [document.getElementById('roster0'), document.getElementById('roster1')];
@@ -30,6 +31,7 @@ const settingInputs = {
   setupTime: document.getElementById('setSetup'),
   halfDuration: document.getElementById('setHalf'),
   halves: document.getElementById('setHalves'),
+  winScore: document.getElementById('setWinScore'),
   halftimeTime: document.getElementById('setHalftime'),
   pauseTime: document.getElementById('setPauseTime'),
   pauses: document.getElementById('setPauses'),
@@ -38,6 +40,24 @@ const settingInputs = {
   statTotalMax: document.getElementById('setTotMax'),
   maxMoves: document.getElementById('setMaxMoves'),
 };
+const colorInputs = [
+  document.getElementById('setTeamColor0'),
+  document.getElementById('setTeamColor1'),
+];
+const timersEnabledInput = document.getElementById('setTimersEnabled');
+const DURATION_KEYS = new Set(['turnTime', 'setupTime', 'halfDuration', 'halftimeTime', 'pauseTime']);
+
+function fmtMS(sec) {
+  const s = Math.max(0, Math.round(+sec || 0));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function parseMS(v) {
+  if (typeof v === 'number') return v;
+  const m = String(v || '').trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  if (!m) return NaN;
+  return (m[1] ? +m[1] : 0) * 60 + +m[2];
+}
 
 const TEAMS = [
   { color: '#e4572e', dark: '#a83a1b' },
@@ -63,6 +83,8 @@ function connect() {
       window.pfLatest = m;
       updateHud(m);
       window.dispatchEvent(new CustomEvent('pf:state', { detail: m }));
+    } else if (m.type === 'camRotate') {
+      window.dispatchEvent(new CustomEvent('pf:camrotate', { detail: { dx: m.dx, dy: m.dy } }));
     }
   };
   ws.onclose = () => { elTurn.textContent = 'disconnected — reconnecting…'; setTimeout(connect, 1500); };
@@ -72,7 +94,11 @@ connect();
 // ---------------- 2D / 3D view toggle ----------------
 const btnView = document.getElementById('btnView');
 const btnRosters = document.getElementById('btnRosters');
+const btnCamera = document.getElementById('btnCamera');
+const btnRotateCam = document.getElementById('btnRotateCam');
 let viewMode = localStorage.getItem('pf.view') || '3d';
+let cameraMode = localStorage.getItem('pf.camera') || 'auto';
+const CAMERA_LABELS = { auto: 'Auto', overhead: 'Overhead', orbit: 'Look' };
 
 function setView(mode, transient) {
   viewMode = mode === '2d' ? '2d' : '3d';
@@ -85,44 +111,160 @@ function setView(mode, transient) {
 window.pfSetView = setView;
 setView(viewMode, true);
 
+function setCameraMode(mode, transient) {
+  cameraMode = ['auto', 'overhead', 'orbit'].includes(mode) ? mode : 'auto';
+  if (!transient) localStorage.setItem('pf.camera', cameraMode);
+  if (btnCamera) btnCamera.textContent = 'Camera: ' + (CAMERA_LABELS[cameraMode] || 'Auto');
+  window.pfCameraMode = cameraMode;
+  window.dispatchEvent(new CustomEvent('pf:camera', { detail: cameraMode }));
+}
+window.pfSetCameraMode = setCameraMode;
+setCameraMode(cameraMode, true);
+
+function cycleCameraMode() {
+  const order = ['auto', 'overhead', 'orbit'];
+  setCameraMode(order[(order.indexOf(cameraMode) + 1) % order.length]);
+}
+
+function rotateCamera() {
+  window.dispatchEvent(new CustomEvent('pf:camrotate'));
+}
+window.pfRotateCamera = rotateCamera;
+
 btnView.addEventListener('click', () => setView(viewMode === '3d' ? '2d' : '3d'));
+if (btnCamera) btnCamera.addEventListener('click', cycleCameraMode);
+if (btnRotateCam) btnRotateCam.addEventListener('click', rotateCamera);
 btnRosters.addEventListener('click', () => document.body.classList.toggle('rosters-hidden'));
 window.addEventListener('keydown', (e) => {
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'v' || e.key === 'V') setView(viewMode === '3d' ? '2d' : '3d');
   else if ((e.key === 'r' || e.key === 'R') && viewMode === '3d') document.body.classList.toggle('rosters-hidden');
+  else if ((e.key === 'c' || e.key === 'C') && viewMode === '3d') cycleCameraMode();
+  else if ((e.key === 't' || e.key === 'T') && viewMode === '3d') rotateCamera();
 });
 
 btnAgain.addEventListener('click', () => ws.send(JSON.stringify({ type: 'reset' })));
+if (btnFree) btnFree.addEventListener('click', () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'freeMatch' })); });
 btnSettings.addEventListener('click', () => {
   const show = settingsPanel.style.display === 'none';
   settingsPanel.style.display = show ? 'block' : 'none';
   if (show && latest && latest.settings) fillSettings(latest.settings);
+  if (show) fillTeamColors(latest);
 });
 btnSaveSettings.addEventListener('click', () => {
   const s = {};
-  for (const k in settingInputs) s[k] = +settingInputs[k].value;
-  ws.send(JSON.stringify({ type: 'setSettings', settings: s }));
+  for (const k in settingInputs) {
+    if (DURATION_KEYS.has(k)) {
+      const v = parseMS(settingInputs[k].value);
+      s[k] = Number.isFinite(v) ? v : (latest && latest.settings ? latest.settings[k] : 0);
+    } else {
+      s[k] = +settingInputs[k].value;
+    }
+  }
+  if (timersEnabledInput) s.timersEnabled = timersEnabledInput.checked;
+  s.teamColors = colorInputs.map((inp, i) => inp ? inp.value : TEAMS[i].color);
+  sendSettings(s);
+});
+colorInputs.forEach((inp) => {
+  if (!inp) return;
+  inp.addEventListener('input', () => {
+    sendSettings({ teamColors: colorInputs.map((x, i) => x ? x.value : TEAMS[i].color) });
+  });
 });
 
+function sendSettings(s) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'setSettings', settings: s }));
+}
+
 function fillSettings(s) {
-  for (const k in settingInputs) settingInputs[k].value = s[k];
+  for (const k in settingInputs) {
+    settingInputs[k].value = (DURATION_KEYS.has(k) && typeof s[k] === 'number') ? fmtMS(s[k]) : s[k];
+  }
+  if (timersEnabledInput && typeof s.timersEnabled === 'boolean') timersEnabledInput.checked = s.timersEnabled;
+}
+
+function fillTeamColors(s) {
+  if (!s || !Array.isArray(s.teamColors)) return;
+  s.teamColors.forEach((tc, i) => {
+    if (tc && tc.color && colorInputs[i]) colorInputs[i].value = tc.color;
+  });
+}
+
+function isHexColor(v) { return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()); }
+
+// Browser-console helpers, e.g. pfSetTeamColor(0, '#22aa77') / pfSetTeamColors('#22aa77', '#7755cc')
+window.pfSetTeamColor = function (team, color) {
+  const t = Number(team);
+  if ((t !== 0 && t !== 1) || !isHexColor(color)) {
+    console.warn('Usage: pfSetTeamColor(0|1, "#rrggbb")');
+    return false;
+  }
+  const cols = TEAMS.map(x => x.color);
+  cols[t] = color.trim().toLowerCase();
+  TEAMS[t].color = cols[t];
+  if (colorInputs[t]) colorInputs[t].value = cols[t];
+  sendSettings({ teamColors: cols });
+  return true;
+};
+window.pfSetTeamColors = function (a, b) {
+  if (!isHexColor(a) || !isHexColor(b)) {
+    console.warn('Usage: pfSetTeamColors("#rrggbb", "#rrggbb")');
+    return false;
+  }
+  const cols = [a.trim().toLowerCase(), b.trim().toLowerCase()];
+  cols.forEach((c, t) => {
+    TEAMS[t].color = c;
+    if (colorInputs[t]) colorInputs[t].value = c;
+  });
+  sendSettings({ teamColors: cols });
+  return true;
+};
+
+function readableTextColor(hex) {
+  const n = parseInt(String(hex || '').replace('#', ''), 16);
+  if (Number.isNaN(n)) return '#fff';
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  return lum > 0.62 ? '#2b2118' : '#fff';
+}
+
+function syncTeamColors(s) {
+  if (!s || !Array.isArray(s.teamColors)) return;
+  s.teamColors.forEach((tc, t) => {
+    if (!tc || !tc.color || !TEAMS[t]) return;
+    TEAMS[t].color = tc.color;
+    if (tc.dark) TEAMS[t].dark = tc.dark;
+    if (rosterEls[t]) rosterEls[t].style.setProperty('--c', tc.color);
+  });
+  elScoreRed.style.background = TEAMS[0].color;
+  elScoreRed.style.color = readableTextColor(TEAMS[0].color);
+  elScoreBlue.style.background = TEAMS[1].color;
+  elScoreBlue.style.color = readableTextColor(TEAMS[1].color);
+  elDot0.style.background = s.connected && s.connected[0] ? TEAMS[0].color : '';
+  elDot1.style.background = s.connected && s.connected[1] ? TEAMS[1].color : '';
 }
 
 function updateHud(s) {
+  syncTeamColors(s);
   elScoreRed.textContent = `${s.names[0]} ${s.score[0]}`;
   elScoreBlue.textContent = `${s.score[1]} ${s.names[1]}`;
   elName0.textContent = s.names[0];
   elName1.textContent = s.names[1];
 
+  if (btnFree) btnFree.textContent = s.freeMatch ? 'Restart free match' : 'Free match';
+
+  const timersOff = !!(s.settings && s.settings.timersEnabled === false);
   let turn;
-  if (s.phase === 'setup') turn = s.waiting ? 'Waiting for players…' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`;
-  else if (s.phase === 'turn') turn = `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s — ${s.names[s.currentTeam]}'s turn · ${Math.ceil(s.turnMs / 1000)}s`;
-  else if (s.phase === 'simulate') turn = `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s`;
+  if (s.phase === 'setup') turn = s.waiting ? 'Waiting for players…' : (timersOff ? 'Setup · timers off' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`);
+  else if (s.phase === 'turn') turn = s.freeMatch ? `Free match · ${s.names[s.currentTeam]}'s turn` : (timersOff ? `${s.names[s.currentTeam]}'s turn` : `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s — ${s.names[s.currentTeam]}'s turn · ${Math.ceil(s.turnMs / 1000)}s`);
+  else if (s.phase === 'simulate') turn = s.freeMatch ? 'Free match · ball rolling' : (timersOff ? 'Ball rolling' : `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s`);
   else if (s.phase === 'goal') turn = 'GOAL!';
-  else if (s.phase === 'paused') turn = `Paused — ${s.names[s.pausedBy]} re-strategizing · ${Math.ceil(s.pauseMs / 1000)}s`;
-  else if (s.phase === 'halftime') turn = `Half time — reposition · ${Math.ceil(s.halftimeMs / 1000)}s`;
+  else if (s.phase === 'paused') turn = `Paused — ${s.names[s.pausedBy]} re-strategizing${timersOff ? '' : ` · ${Math.ceil(s.pauseMs / 1000)}s`}`;
+  else if (s.phase === 'halftime') {
+    const hr = s.halftimeReady || [false, false];
+    turn = `Half time — reposition${timersOff ? '' : ` · ${Math.ceil(s.halftimeMs / 1000)}s`} · ${s.names[0]} ${hr[0] ? '✓' : '…'} / ${s.names[1]} ${hr[1] ? '✓' : '…'}`;
+  }
   else if (s.phase === 'gameover') turn = 'Full time';
   elTurn.textContent = turn;
 
@@ -151,7 +293,7 @@ function statRow(label, val) {
 }
 
 function renderRosters(s) {
-  const sig = JSON.stringify([s.names, s.players.map(t => t.map(p => [p.name, p.stats])), s.rerollsLeft]);
+  const sig = JSON.stringify([s.names, s.teamColors, s.players.map(t => t.map(p => [p.name, p.stats])), s.rerollsLeft]);
   if (sig === lastRosterSig) return;
   lastRosterSig = sig;
 
@@ -207,6 +349,17 @@ function drawField() {
 
 function drawGoals() {
   const mTop = H / 2 - GOAL_HALF, mBot = H / 2 + GOAL_HALF;
+  // keeper lanes: no positioning allowed here (warned/blocked on the server)
+  const laneTop = mTop - 10, laneBot = mBot + 10, laneDepth = 90;
+  ctx.fillStyle = 'rgba(200,50,40,0.12)';
+  ctx.fillRect(0, laneTop, laneDepth, laneBot - laneTop);
+  ctx.fillRect(W - laneDepth, laneTop, laneDepth, laneBot - laneTop);
+  ctx.strokeStyle = 'rgba(200,50,40,0.55)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath(); ctx.moveTo(laneDepth, laneTop); ctx.lineTo(laneDepth, laneBot); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(W - laneDepth, laneTop); ctx.lineTo(W - laneDepth, laneBot); ctx.stroke();
+  ctx.setLineDash([]);
   ctx.fillStyle = 'rgba(60,40,20,0.06)';
   ctx.fillRect(2, mTop, 26, mBot - mTop);
   ctx.fillRect(W - 2 - 26, mTop, 26, mBot - mTop);

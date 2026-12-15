@@ -42,7 +42,10 @@ First team to 5 goals wins.
 3. **First kickoff** — coin flip.
 4. **Turns** — teams alternate. One turn = up to 2 moves + 1 kick.
 5. **Goal** — ball fully crosses the goal line between the posts.
-6. **Win** — first to 5 goals.
+6. **Win** — reach the goals-to-win target (default 3), or lead at full time.
+7. **Free match (dev test)** — from the board or a phone: skips setup/waiting and
+   all timers/clocks, resets the score, and lets any connected phone drive
+   whichever team has the turn. Exit with **New match** on the board.
 
 ---
 
@@ -72,14 +75,20 @@ First team to 5 goals wins.
 - **Goal:** ball fully crosses the goal line between the posts → 1 point.
 - **After a goal:** center kick-off, and **all players reset to their setup
   formation** (snapshot taken at match start); the conceding team kicks off.
-- **Win:** first to 5 goals (adjustable).
+- **Win:** first to the goals-to-win target (default 3, adjustable in Settings),
+  or the higher score when the final half ends.
+- **Keeper lane:** players cannot be positioned inside the shaded lane in front
+  of either goal (setup/halftime/pause) — the server blocks the move and warns
+  “No blocking the keeper”.
 
 ---
 
 ## 6. Player stats
 
-Each player rolls **4 stats at match start**, each an integer in **20–100**
-(floor of 20 keeps everyone usable). Stats affect turn actions only, not setup.
+Each player rolls **4 stats at match start**: every stat starts at a base of
+**35**, then a shared bonus budget (stat total 240–300) is split by random
+weights, so each stat lands in **35–100** with a consistent team quality. Stats
+affect turn actions only, not setup.
 
 | Stat | Effect |
 | --- | --- |
@@ -92,8 +101,9 @@ Each player rolls **4 stats at match start**, each an integer in **20–100**
 
 **Re-rolls:** 3 per team per match (whole roster at once), available during setup.
 
-**Display:** side roster panels — Red on the left, Blue on the right — showing
-each player's name, 4 stat bars + values, and star rating.
+**Display:** side roster panels — Team A on the left, Team B on the right
+(default team names) — showing each player's name, 4 stat bars + values, and
+star rating.
 
 ---
 
@@ -162,9 +172,11 @@ can be hidden with the **Rosters** button or `R`.
 - **World:** a paper diorama. Graph-paper field on a wooden table, pencil lines,
   cardboard walls, folded-paper goals with nets, a crumpled low-poly paper ball.
   1 world unit = 10 server px.
-- **Players:** a paper triangle folded in half along its vertical centre,
-  standing like a tent card with the spine pointing forward. Team colour
-  outside, white inside, number on both wings, name label floating above.
+- **Players:** A-frame warning-sign boards: team-coloured panels outside, white
+  inside, player number on both panels, and the name label floating above.
+  Team colours are adjustable from the board Settings panel (Team A / Team B
+  colour pickers) or from each phone (own team only) and sync to the 2D board,
+  3D board, and phone remotes.
 - **Facing (client-only):** the kicker faces its aim, a moving player faces its
   movement, and everyone else faces the ball.
 - **Camera:**
@@ -173,6 +185,11 @@ can be hidden with the **Rosters** button or `R`.
   - `simulate` → ball-chase cam.
   - `goal` → low cut behind the net with confetti, then overhead for the kickoff.
   - `setup`/`halftime`/`paused`/`gameover` → overhead.
+  - Camera button / `C` cycles Auto → Overhead → Look (drag-orbit + wheel zoom);
+    **Rotate cam** / `T` spins the third-person/chase POV by 45°.
+  - The phone has a **CAMERA joystick** (portrait row / landscape top-left):
+    dragging it relays `camRotate` deltas via the server to spin/tilt the board
+    camera continuously.
 - **Indicators:**
   - Pencil aim arrow on the ground, coloured by power, with a % label.
   - Dotted predicted path (server physics without accuracy wobble or
@@ -191,7 +208,7 @@ can be hidden with the **Rosters** button or `R`.
 | --- | --- | --- |
 | Turn timer | 20s | 10/20/30/off planned |
 | Setup timer | 90s | starts only after both join |
-| Win target | 5 goals | |
+| Goals to win | 3 | reach this score to win instantly |
 | Kick radius | 72px | |
 | Move radius (base) | 95px | scaled by Speed |
 | Max shot speed | 950 px/s | capped by Power |
@@ -201,8 +218,11 @@ can be hidden with the **Rosters** button or `R`.
 | Tackle distance | 58px | |
 | Knockback | 55px | |
 | Tackle cooldown | 500ms | |
-| Stat range | 20–100 | |
+| Stat base / range | 35 / 35–100 | base 35 + shared bonus budget (total 240–300) |
 | Re-rolls | 3/team | |
+| Team colours | `#e4572e` / `#3b7dd8` | board Settings or phone; runtime only |
+| Timers enabled | on | off = no turn/setup/half/halftime/pause clocks (pause is manual-resume) |
+| Halves | 2 | 1 = no halftime; halftime reposition ends early when both teams press Ready, and the new positions become the formation |
 
 ---
 

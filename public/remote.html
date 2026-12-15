@@ -32,6 +32,14 @@
     color: #fff; background: #1f2f3b; border: 1px solid #55677a;
     border-radius: 8px; padding: 5px 10px;
   }
+  #teamColorWrap {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    margin-top: 6px; font-size: 12px; font-weight: 700; color: #cfd8df;
+  }
+  #teamColorInput {
+    width: 46px; height: 28px; padding: 0; cursor: pointer;
+    border: 1px solid #55677a; border-radius: 8px; background: #1f2f3b;
+  }
 
   #mirrorStage { position: relative; width: 100%; max-width: 420px; }
   #mirror { width: 100%; height: auto; display: block; border-radius: 8px; border: 2px solid #55677a; background: #f4ecd8; }
@@ -70,20 +78,24 @@
 
   #joysticks { display: flex; gap: 24px; justify-content: center; margin: 4px 0 10px; }
   .joy { position: relative; width: 140px; height: 140px; border-radius: 50%; touch-action: none; }
-  #joyMove { background: radial-gradient(circle at 50% 40%, #3a4a58, #26333f); border: 2px solid #55677a; }
-  #joyShoot { background: radial-gradient(circle at 50% 40%, #6e3a24, #3c2012); border: 2px solid #8a5a3a; }
+  #joyMove { background: radial-gradient(circle at 50% 40%, #5d748c, #31404e); border: 3px solid #a9c2d8; box-shadow: inset 0 2px 10px rgba(255,255,255,0.20), 0 4px 14px rgba(0,0,0,0.45); }
+  #joyShoot { background: radial-gradient(circle at 50% 40%, #b06133, #6e3319); border: 3px solid #ffb37a; box-shadow: inset 0 2px 10px rgba(255,230,200,0.25), 0 4px 14px rgba(0,0,0,0.45); }
   .knob {
     position: absolute; left: 50%; top: 50%;
     width: 60px; height: 60px; border-radius: 50%;
-    border: 3px solid rgba(255,255,255,0.4);
+    border: 3px solid rgba(255,255,255,0.85);
     transform: translate(-50%, -50%);
     pointer-events: none;
-    box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.55), inset 0 2px 6px rgba(255,255,255,0.35);
   }
   #knobMove { background: var(--accent); }
   #knobShoot { background: #ff7a3c; }
+  #joyCam { width: 118px; height: 118px; background: radial-gradient(circle at 50% 40%, #7d68b8, #46356e); border: 3px solid #c9b8ff; box-shadow: inset 0 2px 10px rgba(255,255,255,0.22), 0 4px 14px rgba(0,0,0,0.45); }
+  #knobCam { background: #9b7bd0; width: 54px; height: 54px; }
+  #camJoyWrap { display: flex; flex-direction: column; align-items: center; margin: 0 0 10px; }
   .joy.disabled { opacity: 0.3; pointer-events: none; }
-  .joyLabel { text-align: center; font-size: 11px; font-weight: 700; color: #9fb4c8; margin-top: 2px; }
+  .joyLabel { text-align: center; font-size: 11px; font-weight: 700; color: #c3d4e4; margin-top: 2px; }
+  .landNameInput { display: none; }
 
   #actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: 420px; }
   button.big {
@@ -96,6 +108,7 @@
   #btnSkip { background: #33424f; }
   #btnReady { background: #2f7a4d; }
   #btnReroll { background: #2f5e8a; }
+  #btnFree { background: #7a5c1e; }
   button.big:disabled { opacity: 0.35; }
 
   /* ---- landscape: field letterboxed into the safe area ---- */
@@ -133,6 +146,19 @@
     width: 36px; height: 36px; font-size: 15px; border-radius: 8px;
     background: rgba(45,58,70,0.9);
   }
+  body.landscape #teamColorWrap {
+    position: fixed; top: 60px; right: 10px; z-index: 32; margin: 0;
+    padding: 5px 8px; font-size: 11px;
+    background: rgba(20,30,40,0.92); border-radius: 8px;
+  }
+  body.landscape #teamColorInput { width: 40px; height: 24px; }
+  body.landscape .landNameInput {
+    display: block; position: fixed; top: 102px; right: 10px; z-index: 32;
+    width: 118px; margin: 0; padding: 6px 8px;
+    font: inherit; font-size: 12px; font-weight: 600; text-align: center;
+    color: #fff; background: rgba(20,30,40,0.92);
+    border: 1px solid #7d94a8; border-radius: 8px;
+  }
   body.landscape #playerNameWrap { display: none; }
   body.landscape #playerNameWrap.naming {
     display: flex !important;
@@ -153,8 +179,11 @@
     width: 118px; height: 118px;
     border-color: rgba(255,255,255,0.35);
   }
-  body.landscape #joyMove { left: 10px; background: radial-gradient(circle at 50% 40%, #2c3a46, #1a242e); }
-  body.landscape #joyShoot { right: 10px; background: radial-gradient(circle at 50% 40%, #5c3018, #2f1808); }
+  body.landscape #joyMove { left: 10px; background: radial-gradient(circle at 50% 40%, rgba(93,116,140,0.90), rgba(38,54,68,0.90)); border-color: rgba(255,255,255,0.75); }
+  body.landscape #joyShoot { right: 10px; background: radial-gradient(circle at 50% 40%, rgba(176,97,51,0.90), rgba(110,51,25,0.90)); border-color: rgba(255,214,170,0.85); }
+  body.landscape #camJoyWrap { display: contents; }
+  body.landscape #joyCam { position: fixed; top: 60px; left: 12px; z-index: 31; width: 96px; height: 96px; background: radial-gradient(circle at 50% 40%, rgba(125,104,184,0.90), rgba(70,53,110,0.90)); border-color: rgba(255,255,255,0.75); }
+  body.landscape #knobCam { width: 46px; height: 46px; }
   body.landscape .knob { width: 50px; height: 50px; }
 
   /* action bar, bottom centre band */
@@ -173,12 +202,15 @@
     <input id="nameInput" maxlength="14" placeholder="Team name">
   </header>
 
+  <label id="teamColorWrap">Team color <input id="teamColorInput" type="color" value="#e4572e"></label>
+  <input id="nameInputLand" class="landNameInput" maxlength="14" placeholder="Team name">
+
   <div id="mirrorStage">
     <canvas id="mirror" width="1000" height="640"></canvas>
   </div>
 
   <div id="status">
-    <div id="score">Red 0 – 0 Blue</div>
+    <div id="score">Team A 0 – 0 Team B</div>
     <div id="half"></div>
     <div id="turn">Waiting…</div>
     <div id="timer">—</div>
@@ -204,6 +236,11 @@
     <div><div id="joyShoot" class="joy"><div id="knobShoot" class="knob"></div></div><div class="joyLabel">SHOOT</div></div>
   </div>
 
+  <div id="camJoyWrap">
+    <div id="joyCam" class="joy"><div id="knobCam" class="knob"></div></div>
+    <div class="joyLabel">CAMERA</div>
+  </div>
+
   <div id="actions">
     <button class="big" id="btnPause">Pause</button>
     <button class="big" id="btnResume">Resume</button>
@@ -211,6 +248,7 @@
     <button class="big" id="btnSkip">Skip</button>
     <button class="big" id="btnReady">Ready</button>
     <button class="big" id="btnReroll">Re-roll</button>
+    <button class="big" id="btnFree">Free match</button>
   </div>
 
   <script src="remote.js"></script>

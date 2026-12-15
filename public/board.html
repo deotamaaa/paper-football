@@ -91,9 +91,14 @@
     width: 80px; font: inherit; font-size: 14px; color: #fff;
     background: #1f2f3b; border: 1px solid #55677a; border-radius: 6px; padding: 5px 8px; text-align: center;
   }
+  #settingsPanel input[type="color"] { width: 64px; height: 34px; padding: 2px; cursor: pointer; }
   #btnSaveSettings { margin-top: 10px; background: #b8860b; border: 1px solid #e6b422; }
   #btnView { background: #6a4c93; border-color: #9b7bd0; }
+  #btnFree { background: #7a5c1e; border-color: #d9a441; }
   #btnRosters { background: #3a4a58; display: none; }
+  #btnCamera { background: #3a4a58; display: none; }
+  #btnRotateCam { background: #3a4a58; display: none; }
+  #settingsPanel input[type="checkbox"] { width: 20px; height: 20px; cursor: pointer; }
 
   /* ---------- 3D mode ---------- */
   #stage3d { display: none; }
@@ -118,6 +123,8 @@
   body.mode-3d.rosters-hidden #roster1 { opacity: 0; transform: translateX(220px); pointer-events: none; }
   body.mode-3d #controls { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 5; margin: 0; }
   body.mode-3d #btnRosters { display: inline-block; }
+  body.mode-3d #btnCamera { display: inline-block; }
+  body.mode-3d #btnRotateCam { display: inline-block; }
   body.mode-3d #settingsPanel {
     position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%); z-index: 6;
     background: rgba(20,28,36,0.96); max-height: calc(100vh - 160px); overflow-y: auto;
@@ -149,9 +156,9 @@
   <header>
     <h1>Paper Football 5v5</h1>
     <div id="status">
-      <span class="score red" id="scoreRed">Red 0</span>
+      <span class="score red" id="scoreRed">Team A 0</span>
       <span class="vs">vs</span>
-      <span class="score blue" id="scoreBlue">0 Blue</span>
+      <span class="score blue" id="scoreBlue">0 Team B</span>
       <span id="turn">connecting…</span>
     </div>
   </header>
@@ -163,8 +170,8 @@
       <div class="code" id="code">----</div>
       <a id="url" href="#" target="_blank"></a>
       <div class="dots">
-        <span id="dot0" class="dot red"></span> <span id="name0">Red</span>
-        <span id="dot1" class="dot blue"></span> <span id="name1">Blue</span>
+        <span id="dot0" class="dot red"></span> <span id="name0">Team A</span>
+        <span id="dot1" class="dot blue"></span> <span id="name1">Team B</span>
       </div>
     </div>
   </div>
@@ -179,24 +186,31 @@
 
   <div id="controls">
     <button id="btnView" title="Toggle 2D / 3D (V)">2D view</button>
+    <button id="btnCamera" title="Cycle camera: Auto / Overhead / Look (C); drag to look around in Look mode">Camera: Auto</button>
+    <button id="btnRotateCam" title="Rotate the 3rd-person camera 45° (T)">Rotate cam</button>
     <button id="btnRosters" title="Show / hide rosters (R)">Rosters</button>
     <button id="btnSettings">Settings</button>
+    <button id="btnFree">Free match</button>
     <button id="btnAgain">New match</button>
   </div>
 
   <div id="settingsPanel" style="display:none">
     <h2>Settings</h2>
-    <div class="srow"><label>Turn timer (s)</label><input id="setTurn" type="number" min="5" max="120"></div>
-    <div class="srow"><label>Setup timer (s)</label><input id="setSetup" type="number" min="10" max="600"></div>
-    <div class="srow"><label>Half duration (s)</label><input id="setHalf" type="number" min="15" max="600"></div>
+    <div class="srow"><label>Enable timers</label><input id="setTimersEnabled" type="checkbox"></div>
+    <div class="srow"><label>Turn timer (m:ss)</label><input id="setTurn" type="text" inputmode="numeric" placeholder="0:20"></div>
+    <div class="srow"><label>Setup timer (m:ss)</label><input id="setSetup" type="text" inputmode="numeric" placeholder="1:30"></div>
+    <div class="srow"><label>Half duration (m:ss)</label><input id="setHalf" type="text" inputmode="numeric" placeholder="1:30"></div>
     <div class="srow"><label>Halves</label><input id="setHalves" type="number" min="1" max="10"></div>
-    <div class="srow"><label>Halftime reposition (s)</label><input id="setHalftime" type="number" min="5" max="300"></div>
-    <div class="srow"><label>Pause duration (s)</label><input id="setPauseTime" type="number" min="5" max="120"></div>
+    <div class="srow"><label>Goals to win</label><input id="setWinScore" type="number" min="1" max="99"></div>
+    <div class="srow"><label>Halftime reposition (m:ss)</label><input id="setHalftime" type="text" inputmode="numeric" placeholder="1:00"></div>
+    <div class="srow"><label>Pause duration (m:ss)</label><input id="setPauseTime" type="text" inputmode="numeric" placeholder="0:30"></div>
     <div class="srow"><label>Pauses per team</label><input id="setPauses" type="number" min="0" max="10"></div>
     <div class="srow"><label>Stat floor</label><input id="setStatMin" type="number" min="0" max="90"></div>
     <div class="srow"><label>Stat total min</label><input id="setTotMin" type="number" min="80" max="400"></div>
     <div class="srow"><label>Stat total max</label><input id="setTotMax" type="number" min="80" max="400"></div>
     <div class="srow"><label>Max moves</label><input id="setMaxMoves" type="number" min="1" max="5"></div>
+    <div class="srow"><label>Team A color</label><input id="setTeamColor0" type="color" value="#e4572e"></div>
+    <div class="srow"><label>Team B color</label><input id="setTeamColor1" type="color" value="#3b7dd8"></div>
     <button id="btnSaveSettings">Save</button>
   </div>
 
