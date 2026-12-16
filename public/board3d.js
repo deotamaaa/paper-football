@@ -409,32 +409,53 @@ function arrowGeometry(len) {
 }
 
 // client-side copy of the server ball physics (ignores accuracy wobble + players)
-function predictPath(p, dirx, diry, power, stats, lob = false) {
+function predictPath(p, dirx, diry, power, stats, lob = false, ballPos = null) {
   const maxPower = stats.power >= 90 ? 1 : stats.power / 100;
   const eff = Math.min(power, maxPower);
-  const speed = eff * MAX_SPEED * (lob ? 0.72 : 1);
   const d = PLAYER_R + BALL_R + 2;
-  let x = p.x + dirx * d, y = p.y + diry * d, vx = dirx * speed, vy = diry * speed;
+  let x = p.x + dirx * d, y = p.y + diry * d;
+  let curl = 0;
+  if (ballPos) {
+    let dx0 = ballPos.x - p.x, dy0 = ballPos.y - p.y;
+    const dl = Math.hypot(dx0, dy0);
+    if (dl >= 1) {
+      dx0 /= dl; dy0 /= dl;
+      const sinTheta = dx0 * diry - dy0 * dirx;
+      const accFactor = 0.35 + 0.65 * (stats.accuracy / 100);
+      curl = Math.max(-1, Math.min(1, sinTheta * eff * accFactor));
+    }
+  }
+  const speed = eff * MAX_SPEED * (lob ? 0.72 : 1) * (1 - 0.12 * Math.abs(curl));
+  let vx = dirx * speed, vy = diry * speed;
   let h = 0, vh = lob ? eff * 520 : 0;
   const pts = [];
   const dt = 1 / 60, mTop = H / 2 - GOAL_HALF, mBot = H / 2 + GOAL_HALF;
   for (let step = 0; step < 600 && pts.length < MAX_DOTS; step++) {
     const damp = Math.exp(-((h > 0.01) ? 0.55 : FRICTION) * dt);
-    vx *= damp; vy *= damp; x += vx * dt; y += vy * dt;
+    vx *= damp; vy *= damp;
+    if (curl) {
+      let ax = curl * (-vy) * 1.1, ay = curl * vx * 1.1;
+      const am = Math.hypot(ax, ay);
+      if (am > 300) { ax *= 300 / am; ay *= 300 / am; }
+      vx += ax * dt; vy += ay * dt;
+      curl *= Math.exp(-0.9 * dt);
+      if (Math.abs(curl) < 0.001) curl = 0;
+    }
+    x += vx * dt; y += vy * dt;
     if (h > 0 || vh > 0) {
       vh -= 900 * dt; h += vh * dt;
       if (h <= 0) { h = 0; vh = (Math.abs(vh) > 70) ? -vh * 0.42 : 0; }
     }
     let goal = false;
     if (x < BALL_R) {
-      if (y > mTop + BALL_R && y < mBot - BALL_R) goal = true;
-      else { x = BALL_R; vx = -vx * WALL_BOUNCE; }
+      if (h <= 45 && y > mTop + BALL_R && y < mBot - BALL_R) goal = true;
+      else { x = BALL_R; vx = -vx * WALL_BOUNCE; curl *= 0.6; }
     } else if (x > W - BALL_R) {
-      if (y > mTop + BALL_R && y < mBot - BALL_R) goal = true;
-      else { x = W - BALL_R; vx = -vx * WALL_BOUNCE; }
+      if (h <= 45 && y > mTop + BALL_R && y < mBot - BALL_R) goal = true;
+      else { x = W - BALL_R; vx = -vx * WALL_BOUNCE; curl *= 0.6; }
     }
-    if (y < BALL_R) { y = BALL_R; vy = -vy * WALL_BOUNCE; }
-    else if (y > H - BALL_R) { y = H - BALL_R; vy = -vy * WALL_BOUNCE; }
+    if (y < BALL_R) { y = BALL_R; vy = -vy * WALL_BOUNCE; curl *= 0.6; }
+    else if (y > H - BALL_R) { y = H - BALL_R; vy = -vy * WALL_BOUNCE; curl *= 0.6; }
     if (step % 3 === 0 || goal) pts.push([x, y, h]);
     if (goal || (h <= 0.01 && Math.hypot(vx, vy) < STOP_SPEED)) break;
   }
@@ -792,7 +813,7 @@ function updateIndicators() {
     pctLabel.position.set(wx(pl.cur.x) + dx * (start + len), 1.2, wz(pl.cur.y) + dy * (start + len));
     pctLabel.visible = true;
 
-    const pts = predictPath(pl.cur, dx, dy, a.power, s.players[a.team][a.player].stats, !!a.lob);
+    const pts = predictPath(pl.cur, dx, dy, a.power, s.players[a.team][a.player].stats, !!a.lob, s.ball);
     for (let k = 0; k < pts.length; k++) {
       _m4.makeTranslation(wx(pts[k][0]), (pts[k][2] || 0) * S, wz(pts[k][1]));
       dots.setMatrixAt(k, _m4);

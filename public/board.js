@@ -29,7 +29,7 @@ const btnMatch = document.getElementById('btnMatch');
 const matchMenu = document.getElementById('matchMenu');
 const btnJoinToggle = document.getElementById('btnJoinToggle');
 const btnShare = document.getElementById('btnShare');
-const btnSound = document.getElementById('btnSound');
+const setSoundInput = document.getElementById('setSound');
 const btnLog = document.getElementById('btnLog');
 const btnClearLog = document.getElementById('btnClearLog');
 const botLogPanel = document.getElementById('botLogPanel');
@@ -85,6 +85,8 @@ let latest = null;
 let lastRosterSig = null;
 let ws;
 let amMaster = false;
+let hudForceShow = false;
+let hudPeekTimer = null;
 let lastLogSig = '';
 let logClearedSeq = 0;
 let lastLogEntries = [];
@@ -262,14 +264,13 @@ function updateSlideSound(s) {
     if (sec <= 5 && sec >= 1 && sec !== lastTickSec) { lastTickSec = sec; if (soundOn) tone(1200, 0.05, { vol: 0.08 }); }
   } else lastTickSec = -1;
 }
-function updateSoundBtn() { if (btnSound) btnSound.textContent = soundOn ? 'Sound: On' : 'Sound: Off'; }
+function updateSoundBtn() { if (setSoundInput) setSoundInput.checked = soundOn; }
 updateSoundBtn();
-if (btnSound) btnSound.addEventListener('click', () => {
-  soundOn = !soundOn;
+if (setSoundInput) setSoundInput.addEventListener('change', () => {
+  soundOn = setSoundInput.checked;
   localStorage.setItem('pf.sound', soundOn ? 'on' : 'off');
   ensureAudio();
   if (masterGain) masterGain.gain.value = soundOn ? 0.55 : 0;
-  updateSoundBtn();
 });
 
 // ---------------- 2D / 3D view toggle ----------------
@@ -323,6 +324,7 @@ window.addEventListener('keydown', (e) => {
   else if ((e.key === 'r' || e.key === 'R') && viewMode === '3d') document.body.classList.toggle('rosters-hidden');
   else if ((e.key === 'c' || e.key === 'C') && viewMode === '3d') cycleCameraMode();
   else if ((e.key === 't' || e.key === 'T') && viewMode === '3d') rotateCamera();
+  else if (e.key === 'h' || e.key === 'H') { hudForceShow = !hudForceShow; if (latest) updateHud(latest); }
 });
 
 function updateMasterUI() {
@@ -331,7 +333,9 @@ function updateMasterUI() {
     elMasterBadge.className = 'badge' + (amMaster ? ' master' : '');
   }
   [btnSettings, btnFree, btnAgain, btnSaveSettings, btnStop, btnMatch].forEach(b => { if (b) b.disabled = !amMaster; });
+  document.body.classList.toggle('spectator-board', !amMaster);
   if (!amMaster) { settingsPanel.style.display = 'none'; if (matchMenu) matchMenu.style.display = 'none'; }
+  applyJoinVisibility();
 }
 
 async function copyText(t) {
@@ -354,11 +358,21 @@ if (btnShare) btnShare.addEventListener('click', async () => {
   setTimeout(() => { btnShare.textContent = old; }, 1600);
 });
 
+// peek HUD by hovering the top edge during a live match
+window.addEventListener('mousemove', (e) => {
+  if (!document.body.classList.contains('match-live')) return;
+  if (e.clientY < 28) {
+    document.body.classList.add('hud-peek');
+    clearTimeout(hudPeekTimer);
+    hudPeekTimer = setTimeout(() => document.body.classList.remove('hud-peek'), 2500);
+  }
+});
+
 btnAgain.addEventListener('click', () => ws.send(JSON.stringify({ type: 'reset' })));
 if (btnStop) btnStop.addEventListener('click', () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stopMatch' })); });
 
 function applyJoinVisibility() {
-  const shown = joinVisible && !lastRoomFull;
+  const shown = amMaster && joinVisible && !lastRoomFull;
   joinPanel.style.display = shown ? 'flex' : 'none';
   if (btnJoinToggle) btnJoinToggle.textContent = shown ? 'Hide QR' : 'Show QR';
 }
@@ -395,6 +409,7 @@ btnSaveSettings.addEventListener('click', () => {
   s.botSlots = botInputs.map(inp => inp ? inp.value : 'human');
   s.teamColors = colorInputs.map((inp, i) => inp ? inp.value : TEAMS[i].color);
   sendSettings(s);
+  settingsPanel.style.display = 'none';
 });
 colorInputs.forEach((inp) => {
   if (!inp) return;
@@ -569,6 +584,9 @@ function updateHud(s) {
     btnStop.style.display = s.phase === 'setup' ? 'none' : '';
     btnStop.disabled = !amMaster || s.phase === 'setup';
   }
+  const live = s.phase !== 'setup' && s.phase !== 'gameover' && !hudForceShow;
+  document.body.classList.toggle('match-live', live);
+  if (!live) document.body.classList.remove('hud-peek');
 
   const timersOff = !!(s.settings && s.settings.timersEnabled === false);
   let turn;
@@ -807,11 +825,16 @@ function drawAim() {
   ctx.lineWidth = 2.5;
   ctx.setLineDash([7, 6]);
   ctx.beginPath(); ctx.moveTo(sx, sy);
-  if (a.lob) {
-    const mx = (sx + ax) / 2, my = (sy + ay) / 2 - 30 - power * 70;
+  {
+    const bl = latest.ball, bp = p;
+    let dx0 = bl.x - bp.x, dy0 = bl.y - bp.y;
+    const dl = Math.hypot(dx0, dy0) || 1; dx0 /= dl; dy0 /= dl;
+    const st = latest.players[a.team][a.player].stats;
+    const accF = 0.35 + 0.65 * (st.accuracy / 100);
+    const curl = (dx0 * diry - dy0 * dirx) * power * accF;
+    const mx = (sx + ax) / 2 - diry * curl * 45;
+    const my = (sy + ay) / 2 + dirx * curl * 45 - (a.lob ? 30 + power * 70 : 0);
     ctx.quadraticCurveTo(mx, my, ax, ay);
-  } else {
-    ctx.lineTo(ax, ay);
   }
   ctx.stroke();
   ctx.setLineDash([]);

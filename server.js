@@ -40,6 +40,9 @@ const TACKLE_BASE_KB = 30;    // knockback base px
 const TACKLE_KB_PER_GAP = 0.6;
 const TACKLE_MAX_KB = 75;
 const ACC_ERR = 0.12;
+const CURVE_GAIN = 1.1;       // heading turn rate (rad/s) per unit curl spin
+const CURVE_DECAY = 0.9;      // curl spin decay rate (/s)
+const CURVE_MAX_ACCEL = 300;  // px/s^2 cap on curve lateral acceleration
 const REROLLS = 3;
 const GRAVITY = 900;          // px/s^2 for lob shots
 const LOB_VY = 520;           // upward velocity at full lob power
@@ -312,7 +315,7 @@ function newState() {
     tackleCooldown: 0,
     message: '',
     messageUntil: 0,
-    ball: { x: W / 2, y: H / 2, vx: 0, vy: 0, angle: 0, spin: 0, h: 0, vh: 0 },
+    ball: { x: W / 2, y: H / 2, vx: 0, vy: 0, angle: 0, spin: 0, h: 0, vh: 0, curl: 0 },
   };
   for (const k in botRuntime) delete botRuntime[k];
   placeDefaultFormation();
@@ -489,7 +492,7 @@ function resetKickoff(team, resetFormation = true, mode = 'positioning') {
     }
   }
   const b = state.ball;
-  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
+  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0; b.curl = 0;
   state.isKickoff = true;
   if (state.freeMatch) { startKickoffSequence(team); return; }
   if (mode === 'positioning') { enterKickoffPhase(team); return; }
@@ -508,7 +511,7 @@ function startMatch() {
     teams[1].players.map(p => ({ x: p.x, y: p.y })),
   ];
   const b = state.ball;
-  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
+  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0; b.curl = 0;
   state.isKickoff = true;
   enterKickoffPhase(t);
   sendSound('start');
@@ -550,7 +553,7 @@ function beginFreeMatch() {
     teams[1].players.map(p => ({ x: p.x, y: p.y })),
   ];
   const b = state.ball;
-  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
+  b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0; b.curl = 0;
   state.isKickoff = true;
   beginTurn(t);
   sendSound('start');
@@ -594,9 +597,21 @@ function scoreGoal(teamId) {
   state.lastGoalTeam = teamId;
   state.phase = 'goal';
   state.goalTimer = 2.0;
-  state.ball.vx = 0; state.ball.vy = 0; state.ball.spin = 0; state.ball.vh = 0;
+  state.ball.vx = 0; state.ball.vy = 0; state.ball.spin = 0; state.ball.vh = 0; state.ball.curl = 0;
   sendSound('goal', { team: teamId });
   message(teams[teamId].name + ' scores!');
+}
+
+function computeCurl(team, idx, rdx, rdy, effPower) {
+  const pl = teams[team].players[idx];
+  const b = state.ball;
+  let dx = b.x - pl.x, dy = b.y - pl.y;
+  const d = Math.hypot(dx, dy);
+  if (d < 1) return 0;
+  dx /= d; dy /= d;
+  const sinTheta = dx * rdy - dy * rdx;
+  const accFactor = 0.35 + 0.65 * (pl.stats.accuracy / 100);
+  return clamp(sinTheta * effPower * accFactor, -1, 1);
 }
 
 function doKick(team, idx, dx, dy, power, lob = false) {
@@ -604,12 +619,13 @@ function doKick(team, idx, dx, dy, power, lob = false) {
   const st = pl.stats;
   const maxPower = st.power >= 90 ? 1.0 : st.power / 100;
   const effPower = Math.min(power, maxPower);
-  const speed = effPower * MAX_SPEED * (lob ? 0.72 : 1);
   const maxErr = (100 - st.accuracy) * ACC_ERR * (Math.PI / 180);
   const ang = (Math.random() * 2 - 1) * maxErr;
   const cos = Math.cos(ang), sin = Math.sin(ang);
   const rdx = dx * cos - dy * sin;
   const rdy = dx * sin + dy * cos;
+  const curl = computeCurl(team, idx, rdx, rdy, effPower);
+  const speed = effPower * MAX_SPEED * (lob ? 0.72 : 1) * (1 - 0.12 * Math.abs(curl));
   const b = state.ball;
   const d = PLAYER_R + BALL_R + 2;
   b.x = pl.x + rdx * d;
@@ -618,6 +634,7 @@ function doKick(team, idx, dx, dy, power, lob = false) {
   b.vy = rdy * speed;
   b.angle = Math.atan2(rdy, rdx);
   b.spin = 0;
+  b.curl = curl;
   b.h = 0;
   b.vh = lob ? effPower * LOB_VY : 0;
   sendSound('kick', { power: Math.round(effPower * 100) / 100, lob });
@@ -633,12 +650,13 @@ function doKickFree(team, idx, dx, dy, power, lob = false) {
   const st = pl.stats;
   const maxPower = st.power >= 90 ? 1.0 : st.power / 100;
   const effPower = Math.min(power, maxPower);
-  const speed = effPower * MAX_SPEED * (lob ? 0.72 : 1);
   const maxErr = (100 - st.accuracy) * ACC_ERR * (Math.PI / 180);
   const ang = (Math.random() * 2 - 1) * maxErr;
   const cos = Math.cos(ang), sin = Math.sin(ang);
   const rdx = dx * cos - dy * sin;
   const rdy = dx * sin + dy * cos;
+  const curl = computeCurl(team, idx, rdx, rdy, effPower);
+  const speed = effPower * MAX_SPEED * (lob ? 0.72 : 1) * (1 - 0.12 * Math.abs(curl));
   const b = state.ball;
   const d = PLAYER_R + BALL_R + 2;
   b.x = pl.x + rdx * d;
@@ -647,6 +665,7 @@ function doKickFree(team, idx, dx, dy, power, lob = false) {
   b.vy = rdy * speed;
   b.angle = Math.atan2(rdy, rdx);
   b.spin = 0;
+  b.curl = curl;
   b.h = 0;
   b.vh = lob ? effPower * LOB_VY : 0;
   sendSound('kick', { power: Math.round(effPower * 100) / 100, lob });
@@ -659,9 +678,19 @@ function stepBall(dt, free = false) {
   const damp = Math.exp(-(airborne ? 0.55 : FRICTION) * dt);
   b.vx *= damp;
   b.vy *= damp;
+  if (b.curl) {
+    let ax = b.curl * (-b.vy) * CURVE_GAIN;
+    let ay = b.curl * (b.vx) * CURVE_GAIN;
+    const am = Math.hypot(ax, ay);
+    if (am > CURVE_MAX_ACCEL) { ax *= CURVE_MAX_ACCEL / am; ay *= CURVE_MAX_ACCEL / am; }
+    b.vx += ax * dt;
+    b.vy += ay * dt;
+    b.curl *= Math.exp(-CURVE_DECAY * dt);
+    if (Math.abs(b.curl) < 0.001) b.curl = 0;
+  }
   b.x += b.vx * dt;
   b.y += b.vy * dt;
-  b.angle += b.spin * dt;
+  b.angle += (b.spin + (b.curl || 0) * 6) * dt;
   b.spin *= Math.exp(-1.6 * dt);
 
   // lob flight: gravity + ground bounce
@@ -701,6 +730,7 @@ function stepBall(dt, free = false) {
           const tx = -ny, ty = nx;
           const vt = b.vx * tx + b.vy * ty;
           b.spin += vt * 0.02;
+          if (b.curl) b.curl *= 0.4;
         }
       }
     }
@@ -710,14 +740,14 @@ function stepBall(dt, free = false) {
   if (b.x < BALL_R) {
     if (!free && (b.h || 0) <= GOAL_BAR_H && b.y > mTop + BALL_R && b.y < mBot - BALL_R) { scoreGoal(1); return; }
     wallBounceSound(Math.abs(b.vx));
-    b.x = BALL_R; b.vx = -b.vx * WALL_BOUNCE; b.spin += b.vy * 0.02;
+    b.x = BALL_R; b.vx = -b.vx * WALL_BOUNCE; b.spin += b.vy * 0.02; if (b.curl) b.curl *= 0.6;
   } else if (b.x > W - BALL_R) {
     if (!free && (b.h || 0) <= GOAL_BAR_H && b.y > mTop + BALL_R && b.y < mBot - BALL_R) { scoreGoal(0); return; }
     wallBounceSound(Math.abs(b.vx));
-    b.x = W - BALL_R; b.vx = -b.vx * WALL_BOUNCE; b.spin += b.vy * 0.02;
+    b.x = W - BALL_R; b.vx = -b.vx * WALL_BOUNCE; b.spin += b.vy * 0.02; if (b.curl) b.curl *= 0.6;
   }
-  if (b.y < BALL_R) { wallBounceSound(Math.abs(b.vy)); b.y = BALL_R; b.vy = -b.vy * WALL_BOUNCE; b.spin += b.vx * 0.02; }
-  else if (b.y > H - BALL_R) { wallBounceSound(Math.abs(b.vy)); b.y = H - BALL_R; b.vy = -b.vy * WALL_BOUNCE; b.spin += b.vx * 0.02; }
+  if (b.y < BALL_R) { wallBounceSound(Math.abs(b.vy)); b.y = BALL_R; b.vy = -b.vy * WALL_BOUNCE; b.spin += b.vx * 0.02; if (b.curl) b.curl *= 0.6; }
+  else if (b.y > H - BALL_R) { wallBounceSound(Math.abs(b.vy)); b.y = H - BALL_R; b.vy = -b.vy * WALL_BOUNCE; b.spin += b.vx * 0.02; if (b.curl) b.curl *= 0.6; }
 
   const speed = Math.hypot(b.vx, b.vy);
   if ((b.h || 0) > 0.01) {
@@ -868,7 +898,7 @@ function update(dt) {
       stepBall(dt, true); // warm-up free ball while waiting for players
     } else if (state._warmupWas) {
       const b = state.ball;
-      b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0;
+      b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0; b.curl = 0;
     }
     state._warmupWas = !allConnected;
     if (settings.timersEnabled && allConnected && state.setupDeadline === 0) state.setupDeadline = Date.now() + settings.setupTime * 1000;
@@ -1764,9 +1794,15 @@ function chooseKick(team, slot, cands, diff) {
   const jitter = diff === 'easy' ? botRand(0.75, 1.25) : diff === 'normal' ? botRand(0.88, 1.12) : 1;
   const rot = rotateAim(dx, dy, extraErr);
   const finalPower = clamp(power * jitter, 0.05, 1);
+  const curlEst = computeCurl(team, chosen.idx, rot.dx, rot.dy, finalPower);
+  if (diff === 'hard' && action === 'shoot' && curlEst) {
+    // aim off-line opposite the expected bend so the curved path reaches the target
+    const comp = rotateAim(rot.dx, rot.dy, -curlEst * 16);
+    rot.dx = comp.dx; rot.dy = comp.dy;
+  }
   return {
     player: chosen.idx, dx: rot.dx, dy: rot.dy, power: finalPower, lob, recvIdx,
-    debug: `${action} P${chosen.idx + 1} -> (${Math.round(tx)},${Math.round(ty)}) blk${chosen.blk.count} dist${Math.round(chosen.distGoal)} pow${Math.round(finalPower * 100)}%${lob ? ' LOB' : ''} err${extraErr.toFixed(1)}°`,
+    debug: `${action} P${chosen.idx + 1} -> (${Math.round(tx)},${Math.round(ty)}) blk${chosen.blk.count} dist${Math.round(chosen.distGoal)} pow${Math.round(finalPower * 100)}%${lob ? ' LOB' : ''} err${extraErr.toFixed(1)}° curl${curlEst.toFixed(2)}`,
   };
 }
 function chooseMove(team, slot) {

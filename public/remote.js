@@ -271,7 +271,13 @@ function drawMirror(s) {
     mctx.strokeStyle = 'rgba(60,40,20,0.7)';
     mctx.lineWidth = 2;
     mctx.setLineDash([4, 3]);
-    mctx.beginPath(); mctx.moveTo(p.x, p.y); mctx.lineTo(ex, ey); mctx.stroke();
+    let cdx = s.ball.x - p.x, cdy = s.ball.y - p.y;
+    const cdl = Math.hypot(cdx, cdy) || 1; cdx /= cdl; cdy /= cdl;
+    const stA = s.players[a.team][a.player].stats;
+    const curlM = (cdx * (a.dy / mag) - cdy * (a.dx / mag)) * a.power * (0.35 + 0.65 * (stA.accuracy / 100));
+    const mx = (p.x + ex) / 2 - (a.dy / mag) * curlM * 38;
+    const my = (p.y + ey) / 2 + (a.dx / mag) * curlM * 38 - (a.lob ? 16 : 0);
+    mctx.beginPath(); mctx.moveTo(p.x, p.y); mctx.quadraticCurveTo(mx, my, ex, ey); mctx.stroke();
     mctx.setLineDash([]);
   }
 }

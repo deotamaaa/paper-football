@@ -110,6 +110,14 @@ When the ball stops after a kick, the turn passes to the other team.
 
 ### Shooting & physics
 
+- **Curve shots:** where your player stands relative to the ball bends the shot.
+  Strike from directly behind the ball for a straight shot; stand off to one
+  side and strike *across* the ball and it curls away — mirror your stance to
+  curl the other way. The aim preview (board + phone mirror) bends live so you
+  can see it before releasing. Curl strength scales with the strike angle, the
+  kick's power, and the player's **Accuracy** (low-Accuracy players keep only
+  part of the intended bend); spin decays over time and is bled by wall and
+  player bounces. Hard bots aim off-line to curve shots around blockers.
 - The paper ball slides with friction, spins, deflects off players and bounces
   off the cardboard walls. It only leaves play through the goal mouths.
 - **Power stat** caps your shot speed (≥90 = full power). **Accuracy stat**
