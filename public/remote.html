@@ -129,7 +129,18 @@
   }
   .joy { position: relative; width: 140px; height: 140px; border-radius: 50%; touch-action: none; }
   #joyMove { background: radial-gradient(circle at 50% 40%, #5d748c, #31404e); border: 3px solid #a9c2d8; box-shadow: inset 0 2px 10px rgba(255,255,255,0.20), 0 4px 14px rgba(0,0,0,0.45); }
-  #shootBtns { display: flex; gap: 10px; align-items: center; justify-content: center; }
+  #shootBtns { display: flex; gap: 10px; align-items: center; justify-content: center; position: relative; }
+  /* floating ✕: while aiming, release here to cancel the shot */
+  #cancelZone {
+    display: none; position: absolute; left: 50%; bottom: calc(100% + 26px); transform: translateX(-50%);
+    width: 64px; height: 64px; border-radius: 50%; z-index: 25;
+    align-items: center; justify-content: center;
+    background: rgba(60,24,24,0.88); border: 3px solid #e4572e; color: #ffd9c9;
+    font-size: 26px; font-weight: 900; pointer-events: none;
+  }
+  #cancelZone.show { display: flex; }
+  #cancelZone.armed { background: #e4572e; color: #fff; box-shadow: 0 0 18px rgba(228,87,46,0.85); }
+  .shootBtn.cancelArmed { opacity: 0.45; }
   .shootBtn {
     width: 84px; height: 84px; border-radius: 50%; border: 3px solid;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
@@ -152,9 +163,18 @@
   }
   #knobMove { background: var(--accent); }
   /* (shoot knob removed — LAND/LOB round buttons instead) */
-  #joyCam { width: 118px; height: 118px; background: radial-gradient(circle at 50% 40%, #7d68b8, #46356e); border: 3px solid #c9b8ff; box-shadow: inset 0 2px 10px rgba(255,255,255,0.22), 0 4px 14px rgba(0,0,0,0.45); }
-  #knobCam { background: #9b7bd0; width: 54px; height: 54px; }
-  #camJoyWrap { display: flex; flex-direction: column; align-items: center; margin: 0 0 10px; }
+  /* big round UNDO button (move undo only), left of / above the MOVE stick */
+  .joyColLeft { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+  #btnUndo {
+    width: 68px; height: 68px; border-radius: 50%; border: 3px solid #a3779a;
+    background: radial-gradient(circle at 50% 38%, #6e4a63, #3d2438);
+    box-shadow: inset 0 2px 10px rgba(255,255,255,0.18), 0 4px 14px rgba(0,0,0,0.45);
+    color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    cursor: pointer; touch-action: manipulation; padding: 0; font: inherit;
+  }
+  #btnUndo svg { width: 32px; height: 32px; pointer-events: none; }
+  #btnUndo .undoLbl { font-size: 10px; font-weight: 900; letter-spacing: 1px; pointer-events: none; }
+  #btnUndo.disabled { opacity: 0.3; pointer-events: none; }
   .joy.disabled { opacity: 0.3; pointer-events: none; }
   .joyLabel { text-align: center; font-size: 11px; font-weight: 700; color: #c3d4e4; margin-top: 2px; }
   .landNameInput { display: none; }
@@ -172,6 +192,8 @@
   #btnReroll { background: #2f5e8a; }
   #btnFree { background: #7a5c1e; }
   #btnStopPhone { background: #8a3324; }
+  #btnEndTurn { background: #2f5e8a; }
+  #btnSkip.endTeam { background: #8a3324; }
   button.big:disabled { opacity: 0.35; }
 
   /* ---- landscape: field letterboxed into the safe area ---- */
@@ -263,9 +285,11 @@
   body.landscape #shootBtns { position: fixed; right: calc(12px + env(safe-area-inset-right, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 30; display: flex; gap: 10px; }
   body.landscape .shootBtn { width: 72px; height: 72px; }
   body.landscape .shootBtn svg { width: 34px; height: 34px; }
-  body.landscape #camJoyWrap { display: contents; }
-  body.landscape #joyCam { position: fixed; top: 74px; left: calc(12px + env(safe-area-inset-left, 0px)); z-index: 31; width: 96px; height: 96px; background: radial-gradient(circle at 50% 40%, rgba(125,104,184,0.90), rgba(70,53,110,0.90)); border-color: rgba(255,255,255,0.75); }
-  body.landscape #knobCam { width: 46px; height: 46px; }
+  body.landscape .joyColLeft { display: contents; }
+  body.landscape #btnUndo {
+    position: fixed; left: calc(138px + env(safe-area-inset-left, 0px)); bottom: calc(64px + env(safe-area-inset-bottom, 0px)); z-index: 31;
+    width: 62px; height: 62px;
+  }
   body.landscape .knob { width: 50px; height: 50px; }
 
   /* action bar, bottom centre band */
@@ -283,7 +307,14 @@
   @media (max-height: 430px) {
     body.landscape #joyMove { width: 96px; height: 96px; }
     body.landscape .shootBtn { width: 62px; height: 62px; }
-    body.landscape #joyCam { width: 80px; height: 80px; }
+    body.landscape #btnUndo { width: 56px; height: 56px; left: calc(116px + env(safe-area-inset-left, 0px)); }
+  }
+  /* narrow portrait phones: shrink the joystick row so UNDO beside MOVE fits */
+  @media (max-width: 430px) {
+    body:not(.landscape) #joyMove { width: 112px; height: 112px; }
+    body:not(.landscape) .shootBtn { width: 72px; height: 72px; }
+    body:not(.landscape) #btnUndo { width: 58px; height: 58px; }
+    body:not(.landscape) #joysticks { gap: 16px; }
   }
 </style>
 </head>
@@ -330,9 +361,13 @@
   </div>
 
   <div id="joysticks">
-    <div><div id="joyMove" class="joy"><div id="knobMove" class="knob"></div></div><div class="joyLabel">MOVE</div></div>
+    <div class="joyColLeft">
+      <div><div id="joyMove" class="joy"><div id="knobMove" class="knob"></div></div><div class="joyLabel">MOVE</div></div>
+      <button id="btnUndo" type="button" aria-label="Undo last move"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 10 L7 20 L18 30" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 20 H24 a13 13 0 0 1 13 13 a13 13 0 0 1 -13 13" fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="4" stroke-linecap="round"/></svg><span class="undoLbl">UNDO</span></button>
+    </div>
     <div>
       <div id="shootBtns">
+        <div id="cancelZone">✕</div>
         <button id="btnLand" class="shootBtn" type="button" aria-label="Land shot — drag to aim, release to shoot">
           <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 40 H42" stroke="#ffffff" stroke-opacity="0.7" stroke-width="3" stroke-linecap="round"/><circle cx="13" cy="34" r="6" fill="#ffffff" stroke="#2b2118" stroke-width="1.5"/><path d="M23 34 H37" stroke="#ffd76a" stroke-width="3.5" stroke-linecap="round"/><path d="M33 29 L39 34 L33 39" fill="none" stroke="#ffd76a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span class="shootLbl">LAND</span>
@@ -347,19 +382,15 @@
     <div id="waitOverlay"><span id="waitText">WAIT</span></div>
   </div>
 
-  <div id="camJoyWrap">
-    <div id="joyCam" class="joy"><div id="knobCam" class="knob"></div></div>
-    <div class="joyLabel">CAMERA</div>
-  </div>
-
   <div id="actions">
     <button class="big" id="btnPause">Pause</button>
     <button class="big" id="btnResume">Resume</button>
     <button class="big" id="btnCancel">Cancel</button>
-    <button class="big" id="btnSkip">Skip</button>
+    <button class="big" id="btnEndTurn" style="display:none">End my turn</button>
     <button class="big" id="btnReady">Ready</button>
     <button class="big" id="btnReroll">Re-roll</button>
     <button class="big" id="btnFree">Free match</button>
+    <button class="big" id="btnSkip">Skip</button>
     <button class="big" id="btnStopPhone" type="button">Stop</button>
   </div>
 

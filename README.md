@@ -98,7 +98,10 @@ Turns alternate (20s default; expiry forfeits the turn). On your turn:
    - **LOB** button: same aiming, but launches the ball airborne — it flies
      *over* players while high, bounces on landing, and can clear the keeper.
    - **Skip** passes your turn.
-4. **Cancel** aborts a live drag/aim for free. After a committed move you may
+4. **Cancel** aborts a live drag/aim for free — while aiming, you can also
+   release over the floating **✕** above LAND/LOB to cancel the shot. The big
+   round **UNDO** button (left side) undoes your last committed move only
+   (once per move, like Cancel's undo). After a committed move you may
    **undo it once** (Cancel greys out until your next committed move) — undoing
    a duel move also reverts the victim's knockback.
 5. **Pause** (2 per team per match): either team may call it during the turn
@@ -165,11 +168,12 @@ new values apply on the next roll/re-roll.
 ### Match modes
 
 - **1v1** — one phone per team; that player controls all 5 kids.
-- **2v2** — two phones per team sharing each turn. Each phone selects and aims
-  independently, but **moves are sequential**: only the active teammate (▶ on
-  the board roster) may move, the token passes after each committed move, and a
+- **2v2** — two phones per team sharing each turn, as explicit **sub-turns**:
+  the active slot (▶ on the board roster) makes one committed move, then decides
+  — shoot, **End my turn** (hand over to the partner), or **End team turn**
+  (finish without shooting). Only the token holder may move or shoot, and a
   player already moved/grabbed by your teammate is locked for you that turn.
-  Either teammate may shoot with an in-range player. Phones make turns obvious:
+  Phones make turns obvious:
   **YOUR TURN** only when it's your slot (plus a buzz), a **WAIT** overlay and
   **YOU/PARTNER chip** otherwise; slot 1 highlights gold, slot 2 violet
   (player buttons, mirror, board rings), and tapping the player your teammate
@@ -210,7 +214,7 @@ In board **Settings → Bots**, set each slot (A1, A2, B1, B2) to
 | 1–5 buttons | Select player (glows on board + mini field) |
 | MOVE joystick (left) | Drag to slide selected player; release commits the move |
 | LAND / LOB buttons (right) | Press-drag to aim + set power, release to kick |
-| CAMERA joystick | Spin/tilt the 3D board camera — **only on your turn** |
+| UNDO button (big circle, left) | Undo your last committed move |
 | Pause / Resume | Team timeout to re-strategize (see above) |
 | Cancel | Abort drag/aim, or undo your last committed move (once per move) |
 | Skip | Pass the turn |

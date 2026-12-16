@@ -30,8 +30,6 @@ const joyMove = document.getElementById('joyMove');
 const knobMove = document.getElementById('knobMove');
 const btnLand = document.getElementById('btnLand');
 const btnLob = document.getElementById('btnLob');
-const joyCam = document.getElementById('joyCam');
-const knobCam = document.getElementById('knobCam');
 const btnPause = document.getElementById('btnPause');
 const btnResume = document.getElementById('btnResume');
 const btnCancel = document.getElementById('btnCancel');
@@ -40,6 +38,9 @@ const btnReady = document.getElementById('btnReady');
 const btnReroll = document.getElementById('btnReroll');
 const btnFree = document.getElementById('btnFree');
 const btnStopPhone = document.getElementById('btnStopPhone');
+const btnUndo = document.getElementById('btnUndo');
+const btnEndTurn = document.getElementById('btnEndTurn');
+const cancelZone = document.getElementById('cancelZone');
 const pbtns = Array.from(document.querySelectorAll('.pbtn'));
 
 const MW = 1000, MH = 640;
@@ -453,7 +454,18 @@ function onStatus(s) {
   btnResume.style.display = inPause ? '' : 'none';
   btnCancel.style.display = inTurn ? '' : 'none';
   btnCancel.disabled = !inTurn || s.canCancel === false;
+  const is2v2Turn = s.maxPerTeam > 1 && !s.freeMatch;
   btnSkip.style.display = inTurn ? '' : 'none';
+  btnSkip.textContent = is2v2Turn ? 'End team turn' : 'Skip';
+  btnSkip.classList.toggle('endTeam', is2v2Turn);
+  btnSkip.disabled = !inTurn || (is2v2Turn && !mySlotTurn);
+  if (btnEndTurn) btnEndTurn.style.display = (is2v2Turn && mySlotTurn) ? '' : 'none';
+  if (btnUndo) {
+    btnUndo.style.display = inTurn ? '' : 'none';
+    const canUndoNow = s.canUndo === true;
+    btnUndo.classList.toggle('disabled', !canUndoNow);
+    btnUndo.disabled = !canUndoNow;
+  }
   btnReady.style.display = (inSetup || inHalftime || inKickoff) ? '' : 'none';
   btnReroll.style.display = inSetup ? '' : 'none';
   btnReady.disabled = inKickoff ? s.kickoffReady : (inHalftime ? s.halftimeReady : s.ready);
@@ -472,9 +484,8 @@ function onStatus(s) {
   const moveActive = inTurn || inSetup || inPause || inHalftime || inKickoff;
   joyMove.classList.toggle('disabled', !(moveActive && s.canMove !== false));
   const warmup = s.phase === 'setup' && s.waiting;
-  const shootActive = ((inTurn || warmup) && s.inRange && !s.kicked);
+  const shootActive = ((inTurn || warmup) && s.inRange && !s.kicked && (warmup || s.freeMatch || s.maxPerTeam <= 1 || canMoveMine));
   [btnLand, btnLob].forEach(b => { if (b) b.classList.toggle('disabled', !shootActive); });
-  if (joyCam) joyCam.classList.toggle('disabled', s.canRotateCam === false);
 
   // WAIT overlay whenever I can't move in the turn phase (partner slot or opponent)
   const waiting = s.phase === 'turn' && !s.freeMatch && !canMoveMine;
@@ -541,6 +552,8 @@ pbtns.forEach(b => b.addEventListener('click', () => send({ type: 'select', n: +
 btnPause.addEventListener('click', () => send({ type: 'pause' }));
 btnResume.addEventListener('click', () => send({ type: 'resume' }));
 btnCancel.addEventListener('click', () => send({ type: 'cancel' }));
+if (btnUndo) btnUndo.addEventListener('click', () => send({ type: 'undo' }));
+if (btnEndTurn) btnEndTurn.addEventListener('click', () => send({ type: 'endTurn' }));
 btnSkip.addEventListener('click', () => send({ type: 'skip' }));
 btnReady.addEventListener('click', () => send({ type: 'ready' }));
 btnReroll.addEventListener('click', () => send({ type: 'reroll' }));
@@ -581,11 +594,26 @@ makeJoystick(joyMove, knobMove,
   moveDrag,
   () => send({ type: 'joyRelease' })
 );
-// LAND / LOB round buttons: press + drag to aim/power (from the button centre), release to shoot
+// LAND / LOB round buttons: press + drag to aim/power (from the button centre),
+// release to shoot — releasing over the floating ✕ zone cancels the shot instead.
 function bindShootPad(el, lob) {
   if (!el) return;
   let pid = null;
+  let aborted = false; // second-finger Cancel tap while aiming: stop re-sending aim
+  const zoneHit = (e) => {
+    if (!cancelZone) return false;
+    const r = cancelZone.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  };
+  const hideZone = () => {
+    if (cancelZone) cancelZone.classList.remove('show', 'armed');
+    el.classList.remove('cancelArmed');
+  };
   const drag = (e) => {
+    if (aborted) return;
+    const armed = zoneHit(e);
+    if (cancelZone) cancelZone.classList.toggle('armed', armed);
+    el.classList.toggle('cancelArmed', armed);
     const v = joyVector(el, e);
     send({ type: 'aim', dx: v.dx, dy: v.dy, lob });
   };
@@ -593,15 +621,24 @@ function bindShootPad(el, lob) {
     e.preventDefault();
     try { el.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ }
     pid = e.pointerId;
+    aborted = false;
     el.classList.add('active');
+    if (cancelZone) cancelZone.classList.add('show');
     drag(e);
   });
   el.addEventListener('pointermove', (e) => { if (e.pointerId === pid) drag(e); });
+  if (btnCancel) btnCancel.addEventListener('pointerdown', () => {
+    if (pid != null) { aborted = true; hideZone(); }
+  });
   const end = (e) => {
     if (e.pointerId !== pid) return;
     pid = null;
     el.classList.remove('active');
-    send({ type: 'aimRelease' });
+    const inZone = zoneHit(e);
+    hideZone();
+    if (aborted) { aborted = false; return; } // the Cancel tap already sent aim-cancel
+    if (e.type === 'pointercancel' || inZone) send({ type: 'cancel' });
+    else send({ type: 'aimRelease' });
   };
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);
@@ -614,20 +651,4 @@ function moveDrag(e) {
   knobMove.style.transform = `translate(calc(-50% + ${v.px}px), calc(-50% + ${v.py}px))`;
   send({ type: 'joy', dx: v.dx, dy: v.dy });
 }
-// ---- camera joystick: drag to rotate/tilt the board's 3D camera ----
-let camLast = null;
-function camDrag(e) {
-  const v = joyVector(joyCam, e);
-  knobCam.style.transform = `translate(calc(-50% + ${v.px}px), calc(-50% + ${v.py}px))`;
-  if (camLast) {
-    const dx = Math.max(-1.5, Math.min(1.5, (e.clientX - camLast.x) / 50));
-    const dy = Math.max(-1.5, Math.min(1.5, (e.clientY - camLast.y) / 50));
-    if (dx || dy) send({ type: 'camRotate', dx, dy });
-  }
-  camLast = { x: e.clientX, y: e.clientY };
-}
-makeJoystick(joyCam, knobCam,
-  (e) => { camLast = { x: e.clientX, y: e.clientY }; },
-  camDrag,
-  () => { camLast = null; }
-);
+// (phone camera joystick removed — board camera controls live on the laptop)

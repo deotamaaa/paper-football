@@ -290,6 +290,7 @@ function newState() {
     kickoffPasser: -1,
     kickoffPasserSlot: 0,
     kickoffSeq: null,
+    subTurnUsed: false,        // 2v2: active slot already committed its one move this sub-turn
     botRerollDone: [false, false],
     kickoffDeadline: 0,
     kickoffStart: 0,
@@ -444,6 +445,7 @@ function beginTurn(team) {
   state.currentTeam = team;
   state.turnSerial++;
   state.kickoffSeq = null;
+  state.subTurnUsed = false;
   state.activeSlot = firstConnectedSlot(team);
   const near = nearestPlayer(team);
   state.selectedBySlot[team] = [near, near];
@@ -994,6 +996,31 @@ function update(dt) {
 }
 
 // ---------------- remote input ----------------
+// Undo this controller's last committed move (once per committed move).
+function doUndoMove(actTeam, effSlot) {
+  if (!state.undoAvailable[actTeam][effSlot]) { message('Cancel already used — make a move to re-enable'); return false; }
+  for (let i = state.moveHistory.length - 1; i >= 0; i--) {
+    const h = state.moveHistory[i];
+    if (h.team === actTeam && h.slot === effSlot) {
+      state.moveHistory.splice(i, 1);
+      const p = teams[actTeam].players[h.idx];
+      p.x = h.fx; p.y = h.fy;
+      if (h.victim) {
+        const v = teams[h.victim.team].players[h.victim.idx];
+        v.x = h.victim.fx; v.y = h.victim.fy;
+      }
+      state.movesUsed--;
+      state.movedPlayers = state.movedPlayers.filter(n => n !== h.idx);
+      state.moveOwners[h.idx] = null;
+      state.undoAvailable[actTeam][effSlot] = false;
+      if (!state.freeMatch) { state.activeSlot = h.slot; state.subTurnUsed = false; }
+      message('Move undone');
+      return true;
+    }
+  }
+  return false;
+}
+
 function handleRemote(team, slot, msg) {
   const effSlot = slot === 1 ? 1 : 0;
   switch (msg.type) {
@@ -1058,6 +1085,7 @@ function handleRemote(team, slot, msg) {
       const idx = state.selectedBySlot[actTeam][effSlot];
       if (idx == null) break;
       if (!state.freeMatch && effSlot !== state.activeSlot) { message('Wait for your teammate to move'); break; }
+      if (!state.freeMatch && maxPerTeam() > 1 && state.subTurnUsed && effSlot === state.activeSlot) { message('You already moved — shoot or End your turn'); break; }
       if (state.kickoffSeq && state.kickoffSeq.stage === 'pass') { message('Kickoff pass first — no moves before the pass'); break; }
       if (state.movesUsed >= settings.maxMoves) { message('No moves left'); break; }
       if (state.movedPlayers.includes(idx)) {
@@ -1099,7 +1127,7 @@ function handleRemote(team, slot, msg) {
             if (!state.movedPlayers.includes(idx)) state.movedPlayers.push(idx);
             state.moveHistory.push({ team: actTeam, slot: effSlot, idx, fx: start.x, fy: start.y, victim });
             state.undoAvailable[actTeam][effSlot] = true;
-            if (!state.freeMatch) state.activeSlot = advanceActiveSlot(actTeam, effSlot);
+            if (!state.freeMatch && maxPerTeam() > 1) state.subTurnUsed = true; // token stays: shoot or End your turn
           } else {
             p.x = start.x; p.y = start.y;
             if (state.moveOwners[idx] === effSlot) state.moveOwners[idx] = null;
@@ -1113,6 +1141,7 @@ function handleRemote(team, slot, msg) {
       const warmup = state.phase === 'setup' && !allTeamsConnected();
       const actTeam = warmup ? team : effectiveTeam(team);
       if (!warmup && (state.phase !== 'turn' || state.currentTeam !== actTeam)) break;
+      if (!warmup && !state.freeMatch && maxPerTeam() > 1 && effSlot !== state.activeSlot) break; // kick rights: token holder only
       if (state.kicked || state.selectedBySlot[actTeam][effSlot] == null) break;
       if (state.kickoffSeq && state.kickoffSeq.stage === 'pass' &&
           state.selectedBySlot[actTeam][effSlot] !== state.kickoffSeq.passer) break;
@@ -1127,6 +1156,7 @@ function handleRemote(team, slot, msg) {
       const warmup = state.phase === 'setup' && !allTeamsConnected();
       const actTeam = warmup ? team : effectiveTeam(team);
       if (!warmup && (state.phase !== 'turn' || state.currentTeam !== actTeam)) { state.aims[actTeam][effSlot] = null; break; }
+      if (!warmup && !state.freeMatch && maxPerTeam() > 1 && effSlot !== state.activeSlot) { state.aims[actTeam][effSlot] = null; break; }
       const a = state.aims[actTeam][effSlot];
       state.aims[actTeam][effSlot] = null;
       if (!a || state.kicked) break;
@@ -1186,31 +1216,46 @@ function handleRemote(team, slot, msg) {
         break;
       }
       if (state.aims[actTeam][effSlot]) { state.aims[actTeam][effSlot] = null; break; }
-      if (!state.undoAvailable[actTeam][effSlot]) { message('Cancel already used — make a move to re-enable'); break; }
-      // undo this controller's last committed move (once per committed move)
-      for (let i = state.moveHistory.length - 1; i >= 0; i--) {
-        const h = state.moveHistory[i];
-        if (h.team === actTeam && h.slot === effSlot) {
-          state.moveHistory.splice(i, 1);
-          const p = teams[actTeam].players[h.idx];
-          p.x = h.fx; p.y = h.fy;
-          if (h.victim) {
-            const v = teams[h.victim.team].players[h.victim.idx];
-            v.x = h.victim.fx; v.y = h.victim.fy;
-          }
-          state.movesUsed--;
-          state.movedPlayers = state.movedPlayers.filter(n => n !== h.idx);
-          state.moveOwners[h.idx] = null;
-          state.undoAvailable[actTeam][effSlot] = false;
-          if (!state.freeMatch) state.activeSlot = h.slot;
-          message('Move undone');
-          break;
+      doUndoMove(actTeam, effSlot);
+      break;
+    }
+    case 'undo': {
+      // big UNDO button: undo-only (never cancels aim/drag)
+      const actTeam = effectiveTeam(team);
+      if (state.phase !== 'turn' || state.currentTeam !== actTeam) break;
+      if (state.moveStarts[actTeam][effSlot] || state.aims[actTeam][effSlot]) break;
+      doUndoMove(actTeam, effSlot);
+      break;
+    }
+    case 'endTurn': {
+      // 2v2: token holder voluntarily passes the sub-turn to the partner
+      if (state.freeMatch || maxPerTeam() <= 1) break;
+      const actTeam = effectiveTeam(team);
+      if (state.phase !== 'turn' || state.currentTeam !== actTeam) break;
+      if (effSlot !== state.activeSlot) break;
+      state.joyBySlot[actTeam][effSlot] = null;
+      const start = state.moveStarts[actTeam][effSlot];
+      if (start) { // cancel live drag without consuming the move
+        const idx = state.selectedBySlot[actTeam][effSlot];
+        if (idx != null) {
+          const p = teams[actTeam].players[idx];
+          p.x = start.x; p.y = start.y;
+          if (state.moveOwners[idx] === effSlot) state.moveOwners[idx] = null;
         }
+        state.moveStarts[actTeam][effSlot] = null; state.moveRadii[actTeam][effSlot] = 0;
+      }
+      state.aims[actTeam][effSlot] = null;
+      const nextSlot = advanceActiveSlot(actTeam, effSlot);
+      if (nextSlot !== effSlot) {
+        state.activeSlot = nextSlot;
+        state.subTurnUsed = false;
+        message(teams[actTeam].name + ': ' + (slotNames[actTeam][nextSlot] || ('P' + (nextSlot + 1))) + "'s move");
       }
       break;
     }
     case 'skip': {
       if (state.phase === 'turn' && state.currentTeam === effectiveTeam(team)) {
+        if (!state.freeMatch && maxPerTeam() > 1 && effSlot !== state.activeSlot) break; // End Team Turn: holder only
         nextTurn();
         message(teams[state.currentTeam].name + "'s turn");
       }
@@ -1339,6 +1384,8 @@ function remoteStatus(team, slot) {
     canMove: state.freeMatch || state.phase !== 'turn' || state.activeSlot === effSlot,
     canCancel: state.phase === 'turn' && (state.freeMatch || state.currentTeam === team) &&
       (!!state.moveStarts[effTeam][effSlot] || !!state.aims[effTeam][effSlot] || !!state.undoAvailable[effTeam][effSlot]),
+    canUndo: state.phase === 'turn' && state.currentTeam === effTeam && !!state.undoAvailable[effTeam][effSlot] &&
+      !state.moveStarts[effTeam][effSlot] && !state.aims[effTeam][effSlot],
     canRotateCam: state.freeMatch || (state.phase === 'turn' && state.currentTeam === team && (maxPerTeam() === 1 || state.activeSlot === effSlot)),
     half: state.half,
     pausedBy: state.pausedTeam,
@@ -1538,6 +1585,7 @@ wss.on('connection', (ws) => {
       remoteSlots[ws.team][ws.slot] = null;
       if (!state.freeMatch && state.phase === 'turn' && state.currentTeam === ws.team && state.activeSlot === ws.slot) {
         state.activeSlot = firstConnectedSlot(ws.team);
+        state.subTurnUsed = false;
       }
     }
     if (ws === masterWs) {
@@ -1566,7 +1614,7 @@ function botKey(t, s) { return t + '-' + s; }
 function botRt(t, s) {
   const k = botKey(t, s);
   if (!botRuntime[k]) {
-    botRuntime[k] = { stage: 'idle', nextAt: 0, thinkFor: -1, player: -1, target: null, targets: {}, sig: '', readySig: '', lastPhase: '', lastX: 0, lastY: 0, stallSince: 0, moveDeadline: 0, nextJoyAt: 0, aimAt: 0, moveStartX: 0, moveStartY: 0, failedThisTurn: {} };
+    botRuntime[k] = { stage: 'idle', nextAt: 0, thinkFor: -1, player: -1, target: null, targets: {}, sig: '', readySig: '', lastPhase: '', lastX: 0, lastY: 0, stallSince: 0, moveDeadline: 0, nextJoyAt: 0, aimAt: 0, moveStartX: 0, moveStartY: 0, failedThisTurn: {}, botMovedThisSub: false };
   }
   return botRuntime[k];
 }
@@ -1919,11 +1967,14 @@ function startBotMove(t, s, rt, mv, now) {
 }
 function finishBotMove(t, s, rt, nextDelay) {
   // if the drag made ~no progress it will revert without consuming the move;
-  // remember the failure this turn so chooseMove picks a different player
+  // remember the failure this turn so chooseMove picks a different player.
+  // A committed move (>2px) marks this bot's one move for the sub-turn.
   if (rt.player >= 0 && rt.target) {
     const p = teams[t].players[rt.player];
-    if (p && Math.hypot(p.x - rt.moveStartX, p.y - rt.moveStartY) < 4) {
-      rt.failedThisTurn[rt.player] = (rt.failedThisTurn[rt.player] || 0) + 1;
+    if (p) {
+      const movedDist = Math.hypot(p.x - rt.moveStartX, p.y - rt.moveStartY);
+      if (movedDist < 4) rt.failedThisTurn[rt.player] = (rt.failedThisTurn[rt.player] || 0) + 1;
+      else if (movedDist > 2) rt.botMovedThisSub = true;
     }
   }
   botSend(t, s, { type: 'joyRelease' });
@@ -1988,6 +2039,18 @@ function botDecide(t, s, rt, now) {
       }
     }
   }
+  if (rt.botMovedThisSub) {
+    // one move per sub-turn: shoot (handled above) or pass back to the partner
+    const partnerSlotB = s === 0 ? 1 : 0;
+    if (maxPerTeam() > 1 && slotFilled(t, partnerSlotB)) {
+      addBotLog(t, s, 'end-turn', 'Passed turn to teammate');
+      botSend(t, s, { type: 'endTurn' });
+      rt.botMovedThisSub = false;
+      rt.nextAt = now + botBetweenDelay(diff);
+      return;
+    }
+    rt.botMovedThisSub = false; // solo slot (partner slot empty): carry on
+  }
   if (state.movesUsed < settings.maxMoves) {
     const mv = chooseMove(t, s);
     if (mv) { startBotMove(t, s, rt, mv, now); return; }
@@ -1999,9 +2062,9 @@ function botDecide(t, s, rt, now) {
 function botTurnTick(t, s, rt, now) {
   const diff = botDifficulty(t, s);
   const eligible = state.freeMatch || state.activeSlot === s;
-  if (!eligible) { rt.stage = 'idle'; rt.player = -1; return; }
+  if (!eligible) { rt.stage = 'idle'; rt.player = -1; rt.botMovedThisSub = false; return; }
   if (rt.stage === 'idle') {
-    if (rt.thinkFor !== state.turnSerial) { rt.thinkFor = state.turnSerial; rt.failedThisTurn = {}; rt.nextAt = now + botThinkDelay(diff); }
+    if (rt.thinkFor !== state.turnSerial) { rt.thinkFor = state.turnSerial; rt.failedThisTurn = {}; rt.botMovedThisSub = false; rt.nextAt = now + botThinkDelay(diff); }
     if (now < rt.nextAt) return;
     botDecide(t, s, rt, now);
     return;
