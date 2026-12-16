@@ -96,6 +96,7 @@
   }
   #settingsPanel h2 { margin: 0 0 10px; font-size: 16px; color: #f3ead6; }
   #settingsPanel .srow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
+  #settingsPanel .srow select:disabled { opacity: 0.35; }
   #settingsPanel label { font-size: 14px; color: #cfd8df; }
   #settingsPanel input {
     width: 80px; font: inherit; font-size: 14px; color: #fff;
@@ -109,7 +110,36 @@
   #btnSaveSettings { margin-top: 10px; background: #b8860b; border: 1px solid #e6b422; }
   #btnView { background: #6a4c93; border-color: #9b7bd0; }
   #btnFree { background: #7a5c1e; border-color: #d9a441; }
-  #btnShare { background: #2f5e8a; border-color: #4a86b8; }
+  #btnHelp { background: #2f5e8a; border-color: #4a86b8; color: #fff; font-weight: 700; }
+  /* how-to-play overlay */
+  #helpOverlay {
+    position: fixed; inset: 0; z-index: 90; padding: 18px;
+    background: rgba(8,12,16,0.72); backdrop-filter: blur(3px);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .helpCard {
+    background: #f6efdc; color: #2b2118; width: min(700px, 100%); max-height: 88vh; overflow-y: auto;
+    border-radius: 16px; border: 2px solid #b39b6d; box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+    padding: 18px 24px 22px;
+  }
+  .helpHead {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    position: sticky; top: -18px; z-index: 2; margin: -6px 0 4px; padding: 10px 0 8px;
+    background: #f6efdc; border-bottom: 2px dashed #c9b183;
+  }
+  .helpHead h2 { margin: 0; font-size: 20px; }
+  #btnHelpClose {
+    flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%; border: 2px solid #8a3324;
+    background: #8a3324; color: #fff; font-size: 17px; font-weight: 900; cursor: pointer;
+  }
+  .helpBody p, .helpBody li { font-size: 14.5px; line-height: 1.55; }
+  .helpBody h3 { margin: 18px 0 6px; font-size: 16px; color: #8a4a1f; }
+  .helpBody ol, .helpBody ul { margin: 4px 0 4px 20px; padding: 0; }
+  .helpBody li { margin: 3px 0; }
+  .helpLead { font-size: 15px; }
+  .helpTip { background: #efe3c2; border: 1px solid #c9b183; border-radius: 10px; padding: 10px 12px; }
+  .helpShot { display: block; width: 100%; border-radius: 10px; border: 1.5px solid #b39b6d; margin: 8px 0 2px; }
+  .helpCap { font-size: 12.5px !important; color: #6b543a; font-style: italic; margin: 2px 0 10px !important; }
   #btnSound { background: #3a4a58; }
   #botLogPanel {
     position: fixed; left: 10px; bottom: 70px; z-index: 55;
@@ -165,6 +195,16 @@
     box-shadow: 0 10px 30px rgba(0,0,0,0.45);
   }
   #matchMenu button { width: 100%; white-space: nowrap; }
+  #viewWrap { position: relative; }
+  #viewMenu {
+    position: absolute; bottom: calc(100% + 10px); left: 0;
+    z-index: 60; display: none; flex-direction: column; gap: 8px;
+    background: rgba(20,28,36,0.97); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px; padding: 10px; min-width: 190px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  }
+  #viewMenu button { width: 100%; white-space: nowrap; }
+  #btnViewMenu { background: #3a4a58; border-color: #7d94a8; color: #fff; font-weight: 700; }
   .sgroup { border-top: 1px solid rgba(255,255,255,0.08); padding: 6px 0; }
   .sgroup summary { cursor: pointer; font-weight: 700; color: #f0d9a8; font-size: 14px; margin: 2px 0 6px; }
   #btnRosters { background: #3a4a58; display: none; }
@@ -266,11 +306,16 @@
   </div>
 
   <div id="controls">
-    <button id="btnView" title="Toggle 2D / 3D (V)">2D view</button>
-    <button id="btnCamera" title="Cycle camera: Auto / Overhead / Look (C); drag to look around in Look mode">Camera: Auto</button>
-    <button id="btnRotateCam" title="Rotate the 3rd-person camera 45° (T)">Rotate cam</button>
+    <div id="viewWrap">
+      <button id="btnViewMenu" title="View &amp; camera options (V / C / T)">View ▾</button>
+      <div id="viewMenu" style="display:none">
+        <button id="btnView" title="Toggle 2D / 3D (V)">2D view</button>
+        <button id="btnCamera" title="Cycle camera: Auto / Overhead / Look (C); drag to look around in Look mode">Camera: Auto</button>
+        <button id="btnRotateCam" title="Rotate the 3rd-person camera 45° (T)">Rotate cam</button>
+      </div>
+    </div>
     <button id="btnRosters" title="Show / hide rosters (R)">Rosters</button>
-    <button id="btnShare" title="Copy the spectator watch link">Share watch link</button>
+    <button id="btnHelp" title="How to play, rules &amp; controls">How to play ?</button>
     <button id="btnSettings">Settings</button>
     <div id="matchWrap">
       <button id="btnMatch" title="Match actions: new / free / stop">Match ▾</button>
@@ -282,32 +327,131 @@
     <button id="btnStop">Stop match</button>
   </div>
 
+  <div id="helpOverlay" style="display:none">
+    <div class="helpCard" role="dialog" aria-label="How to play">
+      <div class="helpHead">
+        <h2>⚽ How to play — Paper Football 5v5</h2>
+        <button id="btnHelpClose" type="button" title="Close (Esc)">✕</button>
+      </div>
+      <div class="helpBody">
+        <p class="helpLead">Paper-and-pencil football, live on a shared screen: the laptop/TV (or a spectator’s browser) is the pitch, and <b>each player’s phone is their controller</b>. Two teams of 5 paper players take turns moving and kicking a paper ball around a cardboard pitch. No accounts, no installs — just open the link.</p>
+
+        <h3>🎯 Goal</h3>
+        <p>Score more goals than the other team. A team wins instantly by reaching <b>Goals to win</b> (default 3); otherwise the higher score wins when the match clock runs out (draws are possible). All of this is adjustable in <b>Settings</b>.</p>
+
+        <h3>📱 Joining a match</h3>
+        <ul>
+          <li>Create a room in the <b>Lobby</b>, or scan the QR code on the master board. Everyone must open the link for the same room.</li>
+          <li>The host’s board (Room Master) controls settings and match start/stop. The <b>watch link</b> is a view-only spectator board — anyone can follow along, but only controllers can play.</li>
+          <li>While waiting for players, the ball is live: kick it around freely in warm-up — nothing counts yet.</li>
+        </ul>
+
+        <img class="helpShot" src="help/shot-setup.png" alt="Master board during setup: QR code to join, rosters with player stats on both sides">
+        <p class="helpCap">The master board during setup — scan the QR code to join on your phone. Rosters flank the pitch with both squads’ stats (tap the phone’s Squad tab for the same info).</p>
+
+        <h3>🚀 Setup &amp; kickoff</h3>
+        <ul>
+          <li><b>Setup:</b> slide your players into formation (keep them out of the red keeper lanes), set your team name — and your name, so teammates know whose turn it is. Press <b>Ready</b> when set. Stats can be re-rolled a limited number of times.</li>
+          <li><b>Kickoff:</b> the coin-toss winner positions around the centre circle and readies up. Your <b>designated taker</b> (tap a player to choose; closest player if nobody taps) is placed on the centre spot and <b>must pass to a teammate in your own half</b>.</li>
+          <li>The <b>first teammate to touch that pass</b> freezes the ball and your team takes its first normal turn there. If an opponent touches it first — or the pass rolls to nobody — the sequence is dead and the ball is live.</li>
+        </ul>
+
+        <h3>🔁 Your turn</h3>
+        <ol>
+          <li><b>Select</b> a player with the 1–5 buttons (your selection is highlighted on the board).</li>
+          <li><b>Move — up to 2 per team turn</b>, each on a <i>different</i> player. Drag the MOVE joystick and release to commit; how far you can go depends on that player’s Speed. Sliding back to the start (or tapping Cancel) aborts the drag for free. The big round <b>UNDO</b> button (left of the stick) reverts your last committed move — once per move.</li>
+          <li><b>Kick once</b> per turn, if a player is inside the dashed kick ring around the ball (72px). Move players into range first if needed.</li>
+          <li>When the ball stops rolling, the turn passes to the other team.</li>
+        </ol>
+
+        <h3>🎱 Shooting: LAND &amp; LOB</h3>
+        <ul>
+          <li><b>LAND:</b> press-drag-release on the button to aim along the ground — direction is your drag, length is power.</li>
+          <li><b>LOB:</b> same aim, but launches the ball airborne. While it’s high it flies <i>over</i> players (great for chipping over a defender or the keeper), bounces when it lands — but a lob that sails over the bar too high will bounce off the wall above the goal instead of scoring.</li>
+          <li>Changed your mind? While aiming, release over the floating <b>✕</b> above the buttons to cancel the shot — no kick, no penalty, keep your turn.</li>
+          <li>The ball deflects off players and cardboard walls (with spin included), and only leaves play through the goal mouths.</li>
+        </ul>
+
+        <img class="helpShot" src="help/shot-aim.png" alt="2D board while aiming: dashed curved preview from the selected player inside the kick ring">
+        <p class="helpCap">Aiming in 2D: the dashed preview shows direction and power from the highlighted player inside the kick ring — and it is already bending (see Curve shots below).</p>
+
+        <h3>🌀 Curve shots</h3>
+        <p>Where your player stands bends the shot. Strike <b>from directly behind the ball</b> for a straight shot; stand off to one side and strike <i>across</i> the ball and it curves away — mirror your stance to bend the other way. The aim preview (board, 3D dots and your phone mirror) bends live while you drag. Curl grows with the strike angle and kick power, and <b>Accuracy</b> decides how much of the intended bend you actually get. Spin fades over time and is bled by bounces.</p>
+
+        <img class="helpShot" src="help/shot-aim3d.png" alt="3D overhead view: dotted predicted path curving away from the straight aim arrow">
+        <p class="helpCap">In 3D (Overhead camera) the dotted path predicts the real flight — here it bends away from the straight red aim arrow. Aim off-line and let the curve bring it back.</p>
+
+        <h3>💥 Tackles</h3>
+        <p>Ending a move within tackling range (55px) of the nearest opponent triggers a <b>duel</b>: chance starts at 50% and shifts 1.5% per Toughness point of difference, clamped 15–85%. The loser is knocked away from the winner. Undoing the move reverts the victim too. Duels only happen at the end of a committed move — never during positioning, and only once per move.</p>
+
+        <h3>⭐ Player stats</h3>
+        <ul>
+          <li><b>Power</b> — caps shot speed (a weak player can’t fully charge a shot).</li>
+          <li><b>Speed</b> — how far the player can move per move.</li>
+          <li><b>Accuracy</b> — aim wobble (low Accuracy sprays shots) and curve control.</li>
+          <li><b>Toughness</b> — tackle duel strength.</li>
+        </ul>
+        <p>Everyone starts at a base of 35 plus a shared bonus budget (Settings). Star ratings and full stats are in the phone’s <b>Squad</b> list (right-edge tab, hidden by default).</p>
+
+        <h3>👥 2v2 sub-turns</h3>
+        <p>Each controller gets an explicit sub-turn. The token holder commits <b>one move</b>, then chooses: <b>shoot</b>, <b>End my turn</b> (hand over to your partner), or <b>End team turn</b> (finish without shooting). Only the holder can move or shoot — your phone shows <b>YOU / PARTNER</b>, a WAIT overlay, and buzzes when your sub-turn starts. Slot 1 highlights gold, slot 2 violet everywhere (buttons, board rings). A player your partner currently holds is locked — tap it and you’ll be told, no stealing.</p>
+
+        <h3>⏸️ Pauses, timers &amp; endings</h3>
+        <ul>
+          <li><b>Pause</b> (default 2 per team per match): either team may pause during a turn to re-strategize and reposition (clocks freeze; keeper lane still off-limits). Resume when done.</li>
+          <li><b>Timers are all independent</b> in Settings → Timers: turn clock, setup, kickoff, halftime, match clock (halves) and pause auto-resume can each be on or off. With the match clock off, there are no halftime breaks — it’s first to Goals-to-win.</li>
+          <li><b>Halftime:</b> reposition, press Ready (or let the halftime timer expire), and the second half starts with a fresh kickoff to the other team.</li>
+          <li><b>Free Match</b> (Match menu): instant start, no clocks, score reset — for messing about. <b>Stop match</b> (board or any phone) resets the room and latches it stopped until the master starts a new match.</li>
+        </ul>
+
+        <h3>🤖 Bots</h3>
+        <p>In Settings → Match &amp; bots, each slot (A1, A2, B1, B2) can be Human, Bot Easy, Bot Normal or Bot Hard. Bots fill empty slots and play the whole game — setup, kickoffs, turns, even curve shots on Hard — and a human can take over a bot’s slot (or leave) at any time. In 1v1 only A1/B1 count, so A2/B2 are disabled.</p>
+
+        <h3>🎮 Controls cheat sheet</h3>
+        <ul>
+          <li><b>Phone:</b> 1–5 select player · MOVE stick drag-and-release · LAND/LOB hold-drag-release to shoot (✕ to cancel) · big UNDO circle, right of the MOVE stick · Cancel (abort drag / fallback aim-cancel) · Pause / Skip or End buttons · Squad tab (right edge) for stats.</li>
+          <li><b>Board (laptop, master):</b> 2D/3D view <b>V</b> · Camera Auto/Overhead/Look <b>C</b> · Rotate cam <b>T</b> (drag to orbit in Look mode) · Rosters <b>R</b> · <b>H</b> or hover the top edge to peek the HUD during a match · Hide/Show QR corner toggle · bot log panel drags by its header.</li>
+        </ul>
+
+        <img class="helpShot" src="help/shot-phone.png" alt="Phone controller mid-aim: floating cancel X armed above LAND, UNDO right of the MOVE joystick, Squad tab on the right edge">
+        <p class="helpCap">The phone controller in landscape during your turn: MOVE stick (left), UNDO right beside it, LAND/LOB on the right — hold one to aim, and release over the floating ✕ to cancel the shot. The Squad tab peeks the stats list.</p>
+
+        <p class="helpTip">💡 <b>Tips:</b> pass backwards at kickoff to a nearby teammate to guarantee your first turn; a curved shot around a blocker often beats a straight shot through one; and a low-Accuracy player should stick to short straight passes — leave the curled screamers to your sharpshooter.</p>
+      </div>
+    </div>
+  </div>
+
   <div id="settingsPanel" style="display:none">
     <h2>Settings</h2>
     <details class="sgroup" open>
-      <summary>Match &amp; timers</summary>
-      <div class="srow"><label>Enable timers</label><input id="setTimersEnabled" type="checkbox"></div>
-      <div class="srow"><label>Sound</label><input id="setSound" type="checkbox"></div>
-      <div class="srow"><label>Turn timer (m:ss)</label><input id="setTurn" type="text" inputmode="numeric" placeholder="0:20"></div>
-      <div class="srow"><label>Setup timer (m:ss)</label><input id="setSetup" type="text" inputmode="numeric" placeholder="1:30"></div>
-      <div class="srow"><label>Half duration (m:ss)</label><input id="setHalf" type="text" inputmode="numeric" placeholder="1:30"></div>
-      <div class="srow"><label>Halves</label><input id="setHalves" type="number" min="1" max="10"></div>
-      <div class="srow"><label>Goals to win</label><input id="setWinScore" type="number" min="1" max="99"></div>
+      <summary>Match &amp; bots</summary>
       <div class="srow"><label>Match mode</label><select id="setMode"><option value="1v1">1v1 — 2 phones</option><option value="2v2">2v2 — 4 phones</option></select></div>
-      <div class="srow"><label>Halftime reposition (m:ss)</label><input id="setHalftime" type="text" inputmode="numeric" placeholder="1:00"></div>
-      <div class="srow"><label>Kickoff setup (m:ss)</label><input id="setKickoff" type="text" inputmode="numeric" placeholder="0:20"></div>
-    </details>
-    <details class="sgroup" open>
-      <summary>Bots</summary>
+      <div class="srow"><label>Goals to win</label><input id="setWinScore" type="number" min="1" max="99"></div>
+      <div class="srow"><label>Sound</label><input id="setSound" type="checkbox"></div>
       <div class="srow"><label>Bot A1</label><select id="setBot0"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
       <div class="srow"><label>Bot A2</label><select id="setBot1"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
       <div class="srow"><label>Bot B1</label><select id="setBot2"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
       <div class="srow"><label>Bot B2</label><select id="setBot3"><option value="human">Human</option><option value="easy">Bot Easy</option><option value="normal">Bot Normal</option><option value="hard">Bot Hard</option></select></div>
       <div class="srow"><label>Bot log panel</label><input id="setBotLog" type="checkbox"></div>
     </details>
+    <details class="sgroup" open>
+      <summary>Timers</summary>
+      <div class="srow"><label>Turn timer</label><input id="setTurnTimer" type="checkbox"></div>
+      <div class="srow"><label>Turn time (m:ss)</label><input id="setTurn" type="text" inputmode="numeric" placeholder="0:20"></div>
+      <div class="srow"><label>Setup timer</label><input id="setSetupTimer" type="checkbox"></div>
+      <div class="srow"><label>Setup time (m:ss)</label><input id="setSetup" type="text" inputmode="numeric" placeholder="1:30"></div>
+      <div class="srow"><label>Kickoff timer</label><input id="setKickoffTimer" type="checkbox"></div>
+      <div class="srow"><label>Kickoff setup (m:ss)</label><input id="setKickoff" type="text" inputmode="numeric" placeholder="0:20"></div>
+      <div class="srow"><label>Halftime timer</label><input id="setHalftimeTimer" type="checkbox"></div>
+      <div class="srow"><label>Halftime reposition (m:ss)</label><input id="setHalftime" type="text" inputmode="numeric" placeholder="1:00"></div>
+      <div class="srow"><label>Match clock (halves)</label><input id="setMatchTimer" type="checkbox"></div>
+      <div class="srow"><label>Half duration (m:ss)</label><input id="setHalf" type="text" inputmode="numeric" placeholder="1:30"></div>
+      <div class="srow"><label>Halves</label><input id="setHalves" type="number" min="1" max="10"></div>
+      <div class="srow"><label>Pause auto-resume</label><input id="setPauseTimer" type="checkbox"></div>
+      <div class="srow"><label>Pause duration (m:ss)</label><input id="setPauseTime" type="text" inputmode="numeric" placeholder="0:30"></div>
+    </details>
     <details class="sgroup">
       <summary>Pauses &amp; moves</summary>
-      <div class="srow"><label>Pause duration (m:ss)</label><input id="setPauseTime" type="text" inputmode="numeric" placeholder="0:30"></div>
       <div class="srow"><label>Pauses per team</label><input id="setPauses" type="number" min="0" max="10"></div>
       <div class="srow"><label>Max moves</label><input id="setMaxMoves" type="number" min="1" max="5"></div>
     </details>

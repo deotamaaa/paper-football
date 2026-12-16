@@ -28,7 +28,9 @@ const btnStop = document.getElementById('btnStop');
 const btnMatch = document.getElementById('btnMatch');
 const matchMenu = document.getElementById('matchMenu');
 const btnJoinToggle = document.getElementById('btnJoinToggle');
-const btnShare = document.getElementById('btnShare');
+const btnHelp = document.getElementById('btnHelp');
+const helpOverlay = document.getElementById('helpOverlay');
+const btnHelpClose = document.getElementById('btnHelpClose');
 const setSoundInput = document.getElementById('setSound');
 const btnLog = document.getElementById('btnLog');
 const btnClearLog = document.getElementById('btnClearLog');
@@ -59,9 +61,23 @@ const colorInputs = [
   document.getElementById('setTeamColor0'),
   document.getElementById('setTeamColor1'),
 ];
-const timersEnabledInput = document.getElementById('setTimersEnabled');
+const timerInputs = {
+  turnTimer: document.getElementById('setTurnTimer'),
+  setupTimer: document.getElementById('setSetupTimer'),
+  kickoffTimer: document.getElementById('setKickoffTimer'),
+  halftimeTimer: document.getElementById('setHalftimeTimer'),
+  matchTimer: document.getElementById('setMatchTimer'),
+  pauseTimer: document.getElementById('setPauseTimer'),
+};
 const modeInput = document.getElementById('setMode');
 const botInputs = [0, 1, 2, 3].map(i => document.getElementById('setBot' + i));
+// 1v1 uses only slots A1/B1 — A2/B2 bot selectors are disabled until 2v2
+function updateBotSlotEnablement() {
+  const is2v2 = !modeInput || modeInput.value === '2v2';
+  [1, 3].forEach(i => { if (botInputs[i]) botInputs[i].disabled = !is2v2; });
+}
+if (modeInput) modeInput.addEventListener('change', updateBotSlotEnablement);
+updateBotSlotEnablement();
 const DURATION_KEYS = new Set(['turnTime', 'setupTime', 'halfDuration', 'halftimeTime', 'kickoffTime', 'pauseTime']);
 
 function fmtMS(sec) {
@@ -278,8 +294,10 @@ const btnView = document.getElementById('btnView');
 const btnRosters = document.getElementById('btnRosters');
 const btnCamera = document.getElementById('btnCamera');
 const btnRotateCam = document.getElementById('btnRotateCam');
-let viewMode = localStorage.getItem('pf.view') || '3d';
-let cameraMode = localStorage.getItem('pf.camera') || 'auto';
+const btnViewMenu = document.getElementById('btnViewMenu');
+const viewMenu = document.getElementById('viewMenu');
+let viewMode = new URLSearchParams(location.search).get('view') || localStorage.getItem('pf.view') || '3d';
+let cameraMode = new URLSearchParams(location.search).get('camera') || localStorage.getItem('pf.camera') || 'auto';
 const CAMERA_LABELS = { auto: 'Auto', overhead: 'Overhead', orbit: 'Look' };
 
 function setView(mode, transient) {
@@ -316,6 +334,14 @@ window.pfRotateCamera = rotateCamera;
 btnView.addEventListener('click', () => setView(viewMode === '3d' ? '2d' : '3d'));
 if (btnCamera) btnCamera.addEventListener('click', cycleCameraMode);
 if (btnRotateCam) btnRotateCam.addEventListener('click', rotateCamera);
+if (btnViewMenu && viewMenu) {
+  btnViewMenu.addEventListener('click', () => {
+    const open = viewMenu.style.display !== 'flex';
+    viewMenu.style.display = open ? 'flex' : 'none';
+    if (open) settingsPanel.style.display = 'none';
+  });
+  viewMenu.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { viewMenu.style.display = 'none'; }));
+}
 btnRosters.addEventListener('click', () => document.body.classList.toggle('rosters-hidden'));
 window.addEventListener('keydown', (e) => {
   const tag = (e.target && e.target.tagName) || '';
@@ -338,24 +364,14 @@ function updateMasterUI() {
   applyJoinVisibility();
 }
 
-async function copyText(t) {
-  try { await navigator.clipboard.writeText(t); return true; } catch (err) { /* fall through */ }
-  const ta = document.createElement('textarea');
-  ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
-  document.body.appendChild(ta); ta.select();
-  let ok = false;
-  try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
-  ta.remove();
-  if (!ok) window.prompt('Copy this link:', t);
-  return ok;
-}
-
-if (btnShare) btnShare.addEventListener('click', async () => {
-  const url = (elWatch && elWatch.href && elWatch.href !== '#') ? elWatch.href : location.href;
-  const ok = await copyText(url);
-  const old = btnShare.textContent;
-  btnShare.textContent = ok ? 'Link copied!' : 'Copy failed';
-  setTimeout(() => { btnShare.textContent = old; }, 1600);
+// how-to-play overlay (replaces the old share-watch-link copy button;
+// the watch link still lives in the QR join card)
+function closeHelp() { if (helpOverlay) helpOverlay.style.display = 'none'; }
+if (btnHelp) btnHelp.addEventListener('click', () => { if (helpOverlay) helpOverlay.style.display = 'flex'; });
+if (btnHelpClose) btnHelpClose.addEventListener('click', closeHelp);
+if (helpOverlay) helpOverlay.addEventListener('click', (e) => { if (e.target === helpOverlay) closeHelp(); });
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && helpOverlay && helpOverlay.style.display !== 'none') closeHelp();
 });
 
 // peek HUD by hovering the top edge during a live match
@@ -404,7 +420,7 @@ btnSaveSettings.addEventListener('click', () => {
       s[k] = +settingInputs[k].value;
     }
   }
-  if (timersEnabledInput) s.timersEnabled = timersEnabledInput.checked;
+  for (const k in timerInputs) if (timerInputs[k]) s[k] = timerInputs[k].checked;
   if (modeInput) s.mode = modeInput.value;
   s.botSlots = botInputs.map(inp => inp ? inp.value : 'human');
   s.teamColors = colorInputs.map((inp, i) => inp ? inp.value : TEAMS[i].color);
@@ -426,8 +442,9 @@ function fillSettings(s) {
   for (const k in settingInputs) {
     settingInputs[k].value = (DURATION_KEYS.has(k) && typeof s[k] === 'number') ? fmtMS(s[k]) : s[k];
   }
-  if (timersEnabledInput && typeof s.timersEnabled === 'boolean') timersEnabledInput.checked = s.timersEnabled;
+  for (const k in timerInputs) if (timerInputs[k] && typeof s[k] === 'boolean') timerInputs[k].checked = s[k];
   if (modeInput && (s.mode === '1v1' || s.mode === '2v2')) modeInput.value = s.mode;
+  updateBotSlotEnablement();
   if (Array.isArray(s.botSlots)) s.botSlots.forEach((v, i) => { if (botInputs[i]) botInputs[i].value = v; });
   if (botLogInput) botLogInput.checked = logVisible;
 }
@@ -588,20 +605,22 @@ function updateHud(s) {
   document.body.classList.toggle('match-live', live);
   if (!live) document.body.classList.remove('hud-peek');
 
-  const timersOff = !!(s.settings && s.settings.timersEnabled === false);
+  const tStg = s.settings || {};
+  const setupT = tStg.setupTimer !== false, turnT = tStg.turnTimer !== false, matchT = tStg.matchTimer !== false;
+  const pauseT = tStg.pauseTimer !== false, htT = tStg.halftimeTimer !== false, kickT = tStg.kickoffTimer !== false;
   let turn;
-  if (s.phase === 'setup') turn = s.stopped ? 'Match stopped — start again from the Match menu' : (s.waiting ? 'Waiting for players… · free ball — kick around!' : (timersOff ? 'Setup · timers off' : `Setup · ${Math.ceil(s.setupMs / 1000)}s`));
-  else if (s.phase === 'turn') turn = s.freeMatch ? `Free match · ${s.names[s.currentTeam]}'s turn` : (timersOff ? `${s.names[s.currentTeam]}'s turn` : `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s — ${s.names[s.currentTeam]}'s turn · ${Math.ceil(s.turnMs / 1000)}s`);
-  else if (s.phase === 'simulate') turn = s.freeMatch ? 'Free match · ball rolling' : (timersOff ? 'Ball rolling' : `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s`);
+  if (s.phase === 'setup') turn = s.stopped ? 'Match stopped — start again from the Match menu' : (s.waiting ? 'Waiting for players… · free ball — kick around!' : (setupT ? `Setup · ${Math.ceil(s.setupMs / 1000)}s` : 'Setup · timer off'));
+  else if (s.phase === 'turn') turn = s.freeMatch ? `Free match · ${s.names[s.currentTeam]}'s turn` : `${matchT ? `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s — ` : ''}${s.names[s.currentTeam]}'s turn${turnT ? ` · ${Math.ceil(s.turnMs / 1000)}s` : ''}`;
+  else if (s.phase === 'simulate') turn = s.freeMatch ? 'Free match · ball rolling' : (matchT ? `Half ${s.half}/${s.settings.halves} · ${Math.ceil(s.halfMs / 1000)}s` : 'Ball rolling');
   else if (s.phase === 'goal') turn = 'GOAL!';
-  else if (s.phase === 'paused') turn = `Paused — ${s.names[s.pausedBy]} re-strategizing${timersOff ? '' : ` · ${Math.ceil(s.pauseMs / 1000)}s`}`;
+  else if (s.phase === 'paused') turn = `Paused — ${s.names[s.pausedBy]} re-strategizing${pauseT ? ` · ${Math.ceil(s.pauseMs / 1000)}s` : ''}`;
   else if (s.phase === 'halftime') {
     const hr = s.halftimeReady || [false, false];
-    turn = `Half time — reposition${timersOff ? '' : ` · ${Math.ceil(s.halftimeMs / 1000)}s`} · ${s.names[0]} ${hr[0] ? '✓' : '…'} / ${s.names[1]} ${hr[1] ? '✓' : '…'}`;
+    turn = `Half time — reposition${htT ? ` · ${Math.ceil(s.halftimeMs / 1000)}s` : ''} · ${s.names[0]} ${hr[0] ? '✓' : '…'} / ${s.names[1]} ${hr[1] ? '✓' : '…'}`;
   }
   else if (s.phase === 'kickoff') {
     const kr = s.kickoffReady || [false, false];
-    turn = `Kickoff setup${timersOff ? '' : ` · ${Math.ceil(s.kickoffMs / 1000)}s`} · ${s.names[s.kickoffTeam]} to kick off · tap your taker · ${s.names[0]} ${kr[0] ? '✓' : '…'} / ${s.names[1]} ${kr[1] ? '✓' : '…'}`;
+    turn = `Kickoff setup${kickT ? ` · ${Math.ceil(s.kickoffMs / 1000)}s` : ''} · ${s.names[s.kickoffTeam]} to kick off · tap your taker · ${s.names[0]} ${kr[0] ? '✓' : '…'} / ${s.names[1]} ${kr[1] ? '✓' : '…'}`;
   }
   else if (s.phase === 'gameover') turn = 'Full time';
   elTurn.textContent = turn;

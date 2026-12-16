@@ -50,7 +50,9 @@ const AIR_CLEAR_H = 34;       // above this height the ball flies over players
 
 // ---------------- adjustable settings ----------------
 const DEFAULT_SETTINGS = {
-  timersEnabled: true, // master switch: turn/setup/half/halftime/pause clocks
+  // per-timer toggles (each clock independent; all on by default)
+  turnTimer: true, setupTimer: true, kickoffTimer: true,
+  halftimeTimer: true, matchTimer: true, pauseTimer: true,
   turnTime: 20,       // seconds per turn
   setupTime: 90,      // seconds for setup
   halfDuration: 90,   // seconds per half
@@ -471,7 +473,7 @@ function enterKickoffPhase(team) {
   state.isKickoff = true;
   state.kickoffReady = [false, false];
   state.kickoffStart = Date.now();
-  state.kickoffDeadline = (settings.timersEnabled && !state.freeMatch) ? Date.now() + settings.kickoffTime * 1000 : 0;
+  state.kickoffDeadline = (settings.kickoffTimer && !state.freeMatch) ? Date.now() + settings.kickoffTime * 1000 : 0;
   state.joyBySlot = [[null, null], [null, null]];
   clearMoveAimState();
   message(teams[team].name + ' kicks off — position around the centre circle');
@@ -519,7 +521,7 @@ function startReceiverTurn(team, receiverIdx) {
 
 function startKickoffKick() {
   const team = state.kickoffTeam;
-  if (settings.timersEnabled && !state.freeMatch && state.halfDeadline > 0 && state.kickoffStart) {
+  if (settings.matchTimer && !state.freeMatch && state.halfDeadline > 0 && state.kickoffStart) {
     state.halfDeadline += Date.now() - state.kickoffStart; // kickoff setup doesn't eat half time
   }
   state.kickoffDeadline = 0;
@@ -621,8 +623,8 @@ function endHalf() {
     state.half++;
     state.phase = 'halftime';
     state.halftimeReady = [false, false];
-    state.halftimeDeadline = settings.timersEnabled ? Date.now() + settings.halftimeTime * 1000 : 0;
-    message('Half time — reposition your players' + (settings.timersEnabled ? ' (' + settings.halftimeTime + 's)' : '') + ' — press Ready when done');
+    state.halftimeDeadline = settings.halftimeTimer ? Date.now() + settings.halftimeTime * 1000 : 0;
+    message('Half time — reposition your players' + (settings.halftimeTimer ? ' (' + settings.halftimeTime + 's)' : '') + ' — press Ready when done');
   } else {
     finishMatch();
   }
@@ -931,7 +933,7 @@ function resolveMoveTackle(moverTeam, moverIdx, moverSlot = 0) {
 
 // ---------------- update (tick) ----------------
 function update(dt) {
-  if (settings.timersEnabled && !state.freeMatch && (state.phase === 'turn' || state.phase === 'simulate') && Date.now() >= state.halfDeadline) {
+  if (settings.matchTimer && !state.freeMatch && (state.phase === 'turn' || state.phase === 'simulate') && Date.now() >= state.halfDeadline) {
     endHalf();
     return;
   }
@@ -946,15 +948,15 @@ function update(dt) {
       b.x = W / 2; b.y = H / 2; b.vx = 0; b.vy = 0; b.angle = 0; b.spin = 0; b.h = 0; b.vh = 0; b.curl = 0;
     }
     state._warmupWas = !allConnected;
-    if (settings.timersEnabled && allConnected && state.setupDeadline === 0) state.setupDeadline = Date.now() + settings.setupTime * 1000;
+    if (settings.setupTimer && allConnected && state.setupDeadline === 0) state.setupDeadline = Date.now() + settings.setupTime * 1000;
     if (!allConnected) state.setupDeadline = 0;
     if (!state.stopped && state.ready[0] && state.ready[1]) startMatch();
-    else if (!state.stopped && settings.timersEnabled && allConnected && Date.now() >= state.setupDeadline) { message('Setup time up'); startMatch(); }
+    else if (!state.stopped && settings.setupTimer && allConnected && Date.now() >= state.setupDeadline) { message('Setup time up'); startMatch(); }
     return;
   }
   if (state.phase === 'turn') {
     applyTurnMovement(dt);
-    if (settings.timersEnabled && !state.freeMatch && Date.now() >= state.turnDeadline) { message("Time's up!"); nextTurn(); }
+    if (settings.turnTimer && !state.freeMatch && Date.now() >= state.turnDeadline) { message("Time's up!"); nextTurn(); }
     return;
   }
   if (state.phase === 'simulate') { stepBall(dt); return; }
@@ -968,26 +970,26 @@ function update(dt) {
   }
   if (state.phase === 'paused') {
     if (state.pausedTeam != null) applyFreeMovement(dt, state.pausedTeam);
-    if (settings.timersEnabled && !state.freeMatch && Date.now() >= state.pauseDeadline) { resumePlay(); message('Resuming'); }
+    if (settings.pauseTimer && !state.freeMatch && Date.now() >= state.pauseDeadline) { resumePlay(); message('Resuming'); }
     return;
   }
   if (state.phase === 'kickoff') {
     applySetupMovement(dt);
     const bothReady = state.kickoffReady[0] && state.kickoffReady[1];
-    const timedOut = settings.timersEnabled && state.kickoffDeadline > 0 && Date.now() >= state.kickoffDeadline;
+    const timedOut = settings.kickoffTimer && state.kickoffDeadline > 0 && Date.now() >= state.kickoffDeadline;
     if (bothReady || timedOut) startKickoffKick();
     return;
   }
   if (state.phase === 'halftime') {
     applySetupMovement(dt);
     const bothReady = state.halftimeReady[0] && state.halftimeReady[1];
-    const timedOut = settings.timersEnabled && state.halftimeDeadline > 0 && Date.now() >= state.halftimeDeadline;
+    const timedOut = settings.halftimeTimer && state.halftimeDeadline > 0 && Date.now() >= state.halftimeDeadline;
     if (bothReady || timedOut) {
       state.halftimeReady = [false, false];
       state.halftimeDeadline = 0;
       // The halftime positioning becomes the formation for the rest of the match.
       state.formation = snapshotFormation();
-      state.halfDeadline = settings.timersEnabled ? Date.now() + settings.halfDuration * 1000 : 0;
+      state.halfDeadline = settings.matchTimer ? Date.now() + settings.halfDuration * 1000 : 0;
       resetKickoff(kickoffTeamForHalf(state.half), false, 'sequence');
       message('Half ' + state.half + ' — ' + teams[state.currentTeam].name + ' kicks off');
     }
@@ -1279,7 +1281,12 @@ function handleRemote(team, slot, msg) {
     }
     case 'setSettings': {
       const s = msg.settings || {};
-      if (typeof s.timersEnabled === 'boolean') settings.timersEnabled = s.timersEnabled;
+      if (typeof s.turnTimer === 'boolean') settings.turnTimer = s.turnTimer;
+      if (typeof s.setupTimer === 'boolean') settings.setupTimer = s.setupTimer;
+      if (typeof s.kickoffTimer === 'boolean') settings.kickoffTimer = s.kickoffTimer;
+      if (typeof s.halftimeTimer === 'boolean') settings.halftimeTimer = s.halftimeTimer;
+      if (typeof s.matchTimer === 'boolean') settings.matchTimer = s.matchTimer;
+      if (typeof s.pauseTimer === 'boolean') settings.pauseTimer = s.pauseTimer;
       if (typeof s.turnTime === 'number') settings.turnTime = clamp(Math.round(s.turnTime), 5, 120);
       if (typeof s.setupTime === 'number') settings.setupTime = clamp(Math.round(s.setupTime), 10, 600);
       if (typeof s.halfDuration === 'number') settings.halfDuration = clamp(Math.round(s.halfDuration), 15, 600);
@@ -1328,12 +1335,13 @@ function boardState() {
     stopped: state.stopped,
     half: state.half,
     pausedBy: state.pausedTeam,
-    halfMs: (settings.timersEnabled && !state.freeMatch && (state.phase === 'turn' || state.phase === 'simulate')) ? Math.max(0, state.halfDeadline - Date.now()) : 0,
-    turnMs: (settings.timersEnabled && !state.freeMatch && state.phase === 'turn') ? Math.max(0, state.turnDeadline - Date.now()) : 0,
+    halfMs: (settings.matchTimer && !state.freeMatch && (state.phase === 'turn' || state.phase === 'simulate')) ? Math.max(0, state.halfDeadline - Date.now()) : 0,
+    turnMs: (settings.turnTimer && !state.freeMatch && state.phase === 'turn') ? Math.max(0, state.turnDeadline - Date.now()) : 0,
     setupMs: (state.phase === 'setup' && state.setupDeadline > 0) ? Math.max(0, state.setupDeadline - Date.now()) : 0,
-    pauseMs: (state.phase === 'paused' && settings.timersEnabled) ? Math.max(0, state.pauseDeadline - Date.now()) : 0,
-    halftimeMs: state.phase === 'halftime' ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
-    timersEnabled: settings.timersEnabled,
+    pauseMs: (state.phase === 'paused' && settings.pauseTimer) ? Math.max(0, state.pauseDeadline - Date.now()) : 0,
+    halftimeMs: (settings.halftimeTimer && state.phase === 'halftime') ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
+    turnTimer: settings.turnTimer, setupTimer: settings.setupTimer, kickoffTimer: settings.kickoffTimer,
+    halftimeTimer: settings.halftimeTimer, matchTimer: settings.matchTimer, pauseTimer: settings.pauseTimer,
     halftimeReady: state.halftimeReady,
     kickoffTeam: state.kickoffTeam,
     kickoffReady: state.kickoffReady,
@@ -1390,16 +1398,17 @@ function remoteStatus(team, slot) {
     half: state.half,
     pausedBy: state.pausedTeam,
     paused: state.phase === 'paused' && (state.freeMatch || state.pausedTeam === team),
-    halfMs: (settings.timersEnabled && !state.freeMatch && (state.phase === 'turn' || state.phase === 'simulate')) ? Math.max(0, state.halfDeadline - Date.now()) : 0,
+    halfMs: (settings.matchTimer && !state.freeMatch && (state.phase === 'turn' || state.phase === 'simulate')) ? Math.max(0, state.halfDeadline - Date.now()) : 0,
     halfTotal: settings.halfDuration * 1000,
-    turnMs: (settings.timersEnabled && !state.freeMatch && state.phase === 'turn') ? Math.max(0, state.turnDeadline - Date.now()) : 0,
+    turnMs: (settings.turnTimer && !state.freeMatch && state.phase === 'turn') ? Math.max(0, state.turnDeadline - Date.now()) : 0,
     turnTotal: settings.turnTime * 1000,
     setupMs: (state.phase === 'setup' && state.setupDeadline > 0) ? Math.max(0, state.setupDeadline - Date.now()) : 0,
     setupTotal: settings.setupTime * 1000,
-    pauseMs: (state.phase === 'paused' && settings.timersEnabled) ? Math.max(0, state.pauseDeadline - Date.now()) : 0,
+    pauseMs: (state.phase === 'paused' && settings.pauseTimer) ? Math.max(0, state.pauseDeadline - Date.now()) : 0,
     pauseTotal: settings.pauseTime * 1000,
-    halftimeMs: state.phase === 'halftime' ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
-    timersEnabled: settings.timersEnabled,
+    halftimeMs: (settings.halftimeTimer && state.phase === 'halftime') ? Math.max(0, state.halftimeDeadline - Date.now()) : 0,
+    turnTimer: settings.turnTimer, setupTimer: settings.setupTimer, kickoffTimer: settings.kickoffTimer,
+    halftimeTimer: settings.halftimeTimer, matchTimer: settings.matchTimer, pauseTimer: settings.pauseTimer,
     halftimeReady: state.halftimeReady[team],
     kickoffTeam: state.kickoffTeam,
     kickoffReady: state.kickoffReady[team],

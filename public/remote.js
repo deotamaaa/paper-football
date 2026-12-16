@@ -364,7 +364,7 @@ function onStatus(s) {
 
   // phase label
   let phaseLabel = '';
-  if ((s.phase === 'turn' || s.phase === 'simulate') && !s.freeMatch && s.timersEnabled !== false) phaseLabel = `Half ${s.half} · ${Math.ceil(s.halfMs / 1000)}s`;
+  if ((s.phase === 'turn' || s.phase === 'simulate') && !s.freeMatch && s.matchTimer !== false) phaseLabel = `Half ${s.half} · ${Math.ceil(s.halfMs / 1000)}s`;
   else if ((s.phase === 'turn' || s.phase === 'simulate') && s.freeMatch) phaseLabel = 'FREE MATCH';
   else if (s.phase === 'turn' || s.phase === 'simulate') phaseLabel = `Half ${s.half}`;
   else if (s.phase === 'kickoff') phaseLabel = 'KICKOFF SETUP';
@@ -382,8 +382,8 @@ function onStatus(s) {
       turnText = 'Stopped — waiting for the master to start';
     } else if (s.waiting) {
       turnText = 'Waiting for players… · free ball — kick around!';
-    } else if (s.timersEnabled === false) {
-      turnText = `Setup${s.ready ? ' · ready ✓' : ' · timers off'}`;
+    } else if (s.setupTimer === false) {
+      turnText = `Setup${s.ready ? ' · ready ✓' : ' · timer off'}`;
     } else {
       turnText = `Setup${s.ready ? ' · ready ✓' : ''}`;
       rem = s.setupMs; total = s.setupTotal; showTimer = true;
@@ -395,21 +395,21 @@ function onStatus(s) {
       if (!s.yourTurn) turnText = `${otherName}'s turn`;
       else if (canMoveMine) turnText = `YOUR TURN · ${s.movesLeft} move${s.movesLeft === 1 ? '' : 's'}`;
       else turnText = `${partnerName}'s move — WAIT`;
-      rem = s.turnMs; total = s.turnTotal; showTimer = true;
+      rem = s.turnMs; total = s.turnTotal; showTimer = s.turnTimer !== false;
     }
   } else if (s.phase === 'paused') {
     if (s.freeMatch) {
       turnText = 'Paused — press Resume';
     } else {
       turnText = s.paused ? 'Your pause — reposition' : `${otherName} paused`;
-      rem = s.pauseMs; total = s.pauseTotal; showTimer = true;
+      rem = s.pauseMs; total = s.pauseTotal; showTimer = s.pauseTimer !== false;
     }
   } else if (s.phase === 'halftime') {
     turnText = `Reposition${s.halftimeReady ? ' · ready ✓' : ''}`;
-    rem = s.halftimeMs; total = s.halftimeMs + 1; showTimer = true;
+    rem = s.halftimeMs; total = s.halftimeMs + 1; showTimer = s.halftimeTimer !== false;
   } else if (s.phase === 'kickoff') {
     turnText = `Kickoff setup — ${s.names[s.kickoffTeam]} to start · tap your taker${s.kickoffReady ? ' · ready ✓' : ''}`;
-    rem = s.kickoffMs; total = s.kickoffTotal || 1; showTimer = true;
+    rem = s.kickoffMs; total = s.kickoffTotal || 1; showTimer = s.kickoffTimer !== false;
   } else if (s.phase === 'simulate') {
     turnText = s.freeMatch ? 'FREE MATCH …' : '…';
   } else if (s.phase === 'goal') {
@@ -428,7 +428,6 @@ function onStatus(s) {
     elSlotChip.textContent = !showChip ? '' : (canMoveMine ? `YOU · P${mySlotNow + 1}` : `PARTNER · ${partnerName}`);
   }
 
-  if (s.timersEnabled === false) showTimer = false;
   if (showTimer) {
     elTimer.textContent = Math.ceil(rem / 1000) + 's';
     elTimerBar.style.width = (100 * Math.max(0, rem) / total).toFixed(1) + '%';
