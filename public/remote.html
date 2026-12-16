@@ -15,8 +15,8 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    min-height: 100vh;
-    padding: 8px 12px 24px;
+    min-height: 100dvh;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
     touch-action: manipulation;
     user-select: none;
     -webkit-user-select: none;
@@ -62,12 +62,32 @@
   #msg { min-height: 16px; font-size: 13px; color: #ffd76a; margin-top: 2px; }
 
   #playerList {
-    position: fixed; right: 8px; top: 150px; z-index: 40;
+    position: fixed; right: calc(8px + env(safe-area-inset-right, 0px)); top: calc(env(safe-area-inset-top, 0px) + 148px); z-index: 40;
     width: 152px; max-height: 52vh; overflow-y: auto; touch-action: pan-y;
     -webkit-overflow-scrolling: touch;
     background: rgba(18,26,34,0.92); border: 1px solid #55677a; border-radius: 10px;
     padding: 8px; color: #e8e1d2; font-size: 11px; display: none;
   }
+  /* squad list: hidden by default; right-edge pill toggles (never in setup) */
+  body.squad-open:not(.in-setup) #playerList { display: block; }
+  #btnSquad {
+    position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 45;
+    writing-mode: vertical-rl; letter-spacing: 1.5px;
+    font: inherit; font-size: 11px; font-weight: 800; text-transform: uppercase;
+    color: #e8e1d2; background: rgba(31,47,59,0.92);
+    border: 1px solid #55677a; border-right: none; border-radius: 10px 0 0 10px;
+    padding: 12px 7px; min-height: 44px; cursor: pointer; touch-action: manipulation;
+  }
+  #btnSquad.open { background: #f4c430; color: #2b2118; border-color: #f4c430; }
+  /* whose-slot chip (2v2) */
+  #slotChip {
+    display: none; margin: 3px auto 0; width: fit-content;
+    font-size: 11px; font-weight: 900; letter-spacing: 0.5px;
+    padding: 3px 11px; border-radius: 999px; white-space: nowrap;
+  }
+  #slotChip.show { display: block; }
+  #slotChip.you { background: #f4c430; color: #2b2118; box-shadow: 0 0 10px rgba(244,196,48,0.55); }
+  #slotChip.partner { color: #d5c2ff; border: 1.5px solid #b78bff; }
   .plTeam { font-weight: 800; color: #fff; border-radius: 6px; padding: 3px 6px; margin: 6px 0 3px; background: var(--c); }
   .plTeam:first-child { margin-top: 0; }
   .plUsers { color: #9fb4c8; font-size: 10px; margin: 0 2px 4px; }
@@ -85,6 +105,7 @@
     background: #33424f; border: 2px solid #55677a; cursor: pointer;
   }
   .pbtn.sel { border-color: #f4c430; box-shadow: 0 0 0 3px rgba(244,196,48,0.35); }
+  .pbtn.lockedPartner { border-color: #b78bff; box-shadow: 0 0 0 3px rgba(183,139,255,0.45); }
   .pbtn:disabled { opacity: 0.35; }
   #playerNameWrap { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
   #playerNameLabel { font-size: 13px; font-weight: 700; color: #f0d9a8; }
@@ -94,7 +115,18 @@
     border-radius: 8px; padding: 6px 10px; width: 160px;
   }
 
-  #joysticks { display: flex; gap: 24px; justify-content: center; margin: 4px 0 10px; }
+  #joysticks { display: flex; gap: 24px; justify-content: center; margin: 4px 0 10px; position: relative; }
+  #waitOverlay {
+    display: none; position: absolute; inset: 0; z-index: 20; pointer-events: none;
+    align-items: center; justify-content: center;
+    background: rgba(10,16,22,0.45); border-radius: 16px;
+  }
+  #waitOverlay.show { display: flex; }
+  #waitText {
+    background: #2b2118; color: #ffd76a; border: 2px solid #ffd76a;
+    font-weight: 900; letter-spacing: 2px; font-size: 15px;
+    padding: 8px 18px; border-radius: 999px; white-space: nowrap;
+  }
   .joy { position: relative; width: 140px; height: 140px; border-radius: 50%; touch-action: none; }
   #joyMove { background: radial-gradient(circle at 50% 40%, #5d748c, #31404e); border: 3px solid #a9c2d8; box-shadow: inset 0 2px 10px rgba(255,255,255,0.20), 0 4px 14px rgba(0,0,0,0.45); }
   #shootBtns { display: flex; gap: 10px; align-items: center; justify-content: center; }
@@ -139,42 +171,53 @@
   #btnReady { background: #2f7a4d; }
   #btnReroll { background: #2f5e8a; }
   #btnFree { background: #7a5c1e; }
-  #btnStopPhone {
-    position: absolute; top: 8px; right: 8px; z-index: 5;
-    padding: 6px 11px; font-size: 12px; font-weight: 700;
-    background: #8a3324; color: #fff; border: none; border-radius: 8px; cursor: pointer;
-  }
+  #btnStopPhone { background: #8a3324; }
   button.big:disabled { opacity: 0.35; }
 
   /* ---- landscape: field letterboxed into the safe area ---- */
-  body.landscape { padding: 0; overflow: hidden; height: 100vh; background: #0e161d; }
+  body.landscape { padding: 0; overflow: hidden; height: 100dvh; background: #0e161d; }
   body.landscape header { display: none !important; }
   body.landscape #nameInput { display: none !important; }
   body.landscape #mirrorStage { position: static; width: 0; height: 0; max-width: none; }
   body.landscape #mirror { border-radius: 6px; border: none; box-shadow: 0 0 0 2px rgba(255,255,255,0.08); }
 
-  /* top HUD strip */
+  /* top HUD strip: two tiers — score row, then large readable turn line */
   body.landscape #status {
     position: fixed; top: 0; left: 0; z-index: 30;
-    width: calc(100vw - 224px); height: 54px;
-    display: flex; align-items: center; gap: 10px;
-    padding: 0 66px 0 12px; margin: 0;
+    width: calc(100vw - 224px); height: 68px;
+    display: flex; flex-wrap: wrap; align-content: center; align-items: center; column-gap: 10px;
+    padding: 4px calc(12px + env(safe-area-inset-right, 0px)) 4px calc(12px + env(safe-area-inset-left, 0px)); margin: 0;
     background: rgba(20,30,40,0.92);
     border-left: none; border-radius: 0;
-    white-space: nowrap; overflow: hidden;
+    overflow: hidden;
   }
-  body.landscape #score { font-size: 13px; }
-  body.landscape #half { font-size: 11px; margin: 0; color: #9fb4c8; }
-  body.landscape #turn { font-size: 13px; margin: 0; }
-  body.landscape #timer { font-size: 16px; margin: 0; }
+  body.landscape #score { font-size: 13px; order: 1; }
+  body.landscape #half { font-size: 11px; margin: 0; color: #9fb4c8; order: 2; }
+  body.landscape #timer { font-size: 16px; margin: 0 0 0 auto; order: 3; }
+  body.landscape #turn {
+    order: 4; flex: 1 1 100%; margin: 0; text-align: left;
+    font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  body.landscape #slotChip.show {
+    display: block; position: absolute; right: calc(12px + env(safe-area-inset-right, 0px)); bottom: 5px;
+    margin: 0; order: 5;
+  }
   body.landscape #timerWrap { display: none; }
-  body.landscape #msg { display: none; }
+  /* messages become a floating toast pill under the strip (brief takeover) */
+  body.landscape #msg {
+    display: none; position: fixed; top: 74px; left: calc(12px + env(safe-area-inset-left, 0px)); z-index: 35;
+    max-width: min(70vw, 420px); margin: 0; min-height: 0;
+    background: rgba(90,58,14,0.95); color: #ffd76a; border: 1px solid #ffd76a;
+    border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 700;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  body.landscape #msg.show { display: block; }
 
   /* player selector strip, top-right */
   body.landscape #players {
     position: fixed; top: 0; right: 0; z-index: 31;
-    height: 54px; display: flex; align-items: center; gap: 6px;
-    padding: 0 10px; margin: 0;
+    height: 68px; display: flex; align-items: center; gap: 6px;
+    padding: 0 calc(10px + env(safe-area-inset-right, 0px)) 0 10px; margin: 0;
     background: rgba(20,30,40,0.92);
   }
   body.landscape .pbtn {
@@ -182,20 +225,22 @@
     background: rgba(45,58,70,0.9);
   }
   body.landscape #teamColorWrap {
-    position: fixed; top: 60px; right: 10px; z-index: 32; margin: 0;
+    position: fixed; top: 74px; right: calc(10px + env(safe-area-inset-right, 0px)); z-index: 32; margin: 0;
     padding: 5px 8px; font-size: 11px;
     background: rgba(20,30,40,0.92); border-radius: 8px;
   }
   body.landscape #teamColorInput { width: 40px; height: 24px; }
-  body.landscape #playerList { top: 60px; right: 10px; width: 128px; max-height: 42vh; }
+  body.landscape #playerList { top: 74px; right: calc(10px + env(safe-area-inset-right, 0px)); width: 128px; max-height: calc(100dvh - 160px); }
+  body.landscape.squad-open #teamColorWrap,
+  body.landscape.squad-open .landNameInput { display: none !important; }
   body.landscape .landNameInput {
-    display: block; position: fixed; top: 102px; right: 10px; z-index: 32;
+    display: block; position: fixed; top: 116px; right: calc(10px + env(safe-area-inset-right, 0px)); z-index: 32;
     width: 118px; margin: 0; padding: 6px 8px;
     font: inherit; font-size: 12px; font-weight: 600; text-align: center;
     color: #fff; background: rgba(20,30,40,0.92);
     border: 1px solid #7d94a8; border-radius: 8px;
   }
-  body.landscape .landUserInput { top: 138px; }
+  body.landscape .landUserInput { top: 152px; }
   body.landscape #playerNameWrap { display: none; }
   body.landscape #playerNameWrap.naming {
     display: flex !important;
@@ -211,25 +256,35 @@
   body.landscape #joysticks { display: contents; }
   body.landscape .joyLabel { display: none; }
   body.landscape #joyMove {
-    position: fixed; bottom: 10px; left: 10px; z-index: 30;
+    position: fixed; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); z-index: 30;
     width: 118px; height: 118px;
     background: radial-gradient(circle at 50% 40%, rgba(93,116,140,0.90), rgba(38,54,68,0.90)); border-color: rgba(255,255,255,0.75);
   }
-  body.landscape #shootBtns { position: fixed; right: 12px; bottom: 12px; z-index: 30; display: flex; gap: 10px; }
+  body.landscape #shootBtns { position: fixed; right: calc(12px + env(safe-area-inset-right, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 30; display: flex; gap: 10px; }
   body.landscape .shootBtn { width: 72px; height: 72px; }
   body.landscape .shootBtn svg { width: 34px; height: 34px; }
   body.landscape #camJoyWrap { display: contents; }
-  body.landscape #joyCam { position: fixed; top: 60px; left: 12px; z-index: 31; width: 96px; height: 96px; background: radial-gradient(circle at 50% 40%, rgba(125,104,184,0.90), rgba(70,53,110,0.90)); border-color: rgba(255,255,255,0.75); }
+  body.landscape #joyCam { position: fixed; top: 74px; left: calc(12px + env(safe-area-inset-left, 0px)); z-index: 31; width: 96px; height: 96px; background: radial-gradient(circle at 50% 40%, rgba(125,104,184,0.90), rgba(70,53,110,0.90)); border-color: rgba(255,255,255,0.75); }
   body.landscape #knobCam { width: 46px; height: 46px; }
   body.landscape .knob { width: 50px; height: 50px; }
 
   /* action bar, bottom centre band */
   body.landscape #actions {
-    position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
-    z-index: 30; height: 56px; display: flex; align-items: center;
-    gap: 6px; max-width: calc(100vw - 280px);
+    position: fixed; bottom: env(safe-area-inset-bottom, 0px); left: 50%; transform: translateX(-50%);
+    z-index: 30; height: 56px; display: flex; align-items: center; flex-wrap: nowrap;
+    gap: 6px; max-width: calc(100vw - 292px);
   }
-  body.landscape button.big { font-size: 12px; padding: 8px 11px; }
+  body.landscape button.big { font-size: 11.5px; padding: 7px 9px; flex: 0 1 auto; min-width: 0; }
+  body.landscape #waitOverlay { /* free-floating pill between the sticks, above actions */
+    position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%);
+    inset: auto; background: none; border-radius: 0;
+  }
+  /* short landscape phones: shrink thumb clusters so nothing collides */
+  @media (max-height: 430px) {
+    body.landscape #joyMove { width: 96px; height: 96px; }
+    body.landscape .shootBtn { width: 62px; height: 62px; }
+    body.landscape #joyCam { width: 80px; height: 80px; }
+  }
 </style>
 </head>
 <body class="team0">
@@ -249,11 +304,12 @@
   </div>
 
   <div id="playerList"><div id="playerListBody"></div></div>
+  <button id="btnSquad" type="button" title="Show / hide squad & stats">Squad</button>
 
   <div id="status">
-    <button id="btnStopPhone" type="button">Stop</button>
     <div id="score">Team A 0 – 0 Team B</div>
     <div id="half"></div>
+    <div id="slotChip"></div>
     <div id="turn">Waiting…</div>
     <div id="timer">—</div>
     <div id="timerWrap"><div id="timerBar"></div></div>
@@ -288,6 +344,7 @@
       </div>
       <div class="joyLabel">SHOOT</div>
     </div>
+    <div id="waitOverlay"><span id="waitText">WAIT</span></div>
   </div>
 
   <div id="camJoyWrap">
@@ -303,6 +360,7 @@
     <button class="big" id="btnReady">Ready</button>
     <button class="big" id="btnReroll">Re-roll</button>
     <button class="big" id="btnFree">Free match</button>
+    <button class="big" id="btnStopPhone" type="button">Stop</button>
   </div>
 
   <script src="remote.js"></script>

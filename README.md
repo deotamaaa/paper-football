@@ -169,11 +169,17 @@ new values apply on the next roll/re-roll.
   independently, but **moves are sequential**: only the active teammate (▶ on
   the board roster) may move, the token passes after each committed move, and a
   player already moved/grabbed by your teammate is locked for you that turn.
-  Either teammate may shoot with an in-range player.
+  Either teammate may shoot with an in-range player. Phones make turns obvious:
+  **YOUR TURN** only when it's your slot (plus a buzz), a **WAIT** overlay and
+  **YOU/PARTNER chip** otherwise; slot 1 highlights gold, slot 2 violet
+  (player buttons, mirror, board rings), and tapping the player your teammate
+  currently holds is blocked until they pick another. The squad/stats list is
+  hidden by default — tap the **Squad** tab on the phone's right edge to peek
+  (remembered per device).
 - **Free match** — instant start, score reset, all clocks off. Bot slots play
   themselves; your phone drives its own team (and hot-seats empty Human slots).
-- **Stop match** — board button (visible during play) or the phone's **Stop**
-  beside the scoreboard. Resets to the lobby and latches stopped — bots stay
+- **Stop match** — board button (visible during play) or the phone's red
+  **Stop** in the actions row. Resets to the lobby and latches stopped — bots stay
   idle until the master starts a New/Free match again.
 
 ### Bots

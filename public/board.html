@@ -141,18 +141,14 @@
     font-size: 12px; padding: 6px 12px; border-radius: 8px;
     background: #3a4a58; border: 1px solid #55677a; color: #f3ead6; cursor: pointer;
   }
-  /* match-live: hide all HUD except Stop (peek via top edge / H key) */
-  body.match-live header,
+  /* match-live: header, roster/score boards and Stop stay visible;
+     QR card, bot log, settings and the other controls auto-hide (peek via top edge / H key) */
   body.match-live #join,
-  body.match-live .roster,
   body.match-live #botLogPanel,
   body.match-live #btnJoinToggle,
   body.match-live #settingsPanel { display: none !important; }
   body.match-live #controls > *:not(#btnStop) { display: none !important; }
-  body.match-live #btnStop { position: fixed; top: 10px; right: 10px; z-index: 70; }
-  body.match-live.hud-peek header { display: block !important; }
   body.match-live.hud-peek #join { display: flex !important; }
-  body.match-live.hud-peek .roster { display: block !important; }
   body.match-live.hud-peek #botLogPanel { display: block !important; }
   body.match-live.hud-peek #btnJoinToggle { display: block !important; }
   body.match-live.hud-peek #settingsPanel { display: block !important; }

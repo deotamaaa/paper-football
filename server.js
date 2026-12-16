@@ -357,6 +357,49 @@ function overlapsAny(t, i, includeBall) {
   return false;
 }
 
+// Slide-resolve a movement step against player separation (and optionally the ball).
+// Instead of reverting the whole step when the candidate lands too close to a
+// neighbour, cancel only the inward radial component (slide tangentially around
+// them). Steps that don't get closer (escaping an already-overlapped start, or
+// orbiting at the same radius) are allowed untouched — so a player who starts
+// a drag overlapped (e.g. after tackle knockback into a group) can always move
+// away instead of freezing. `px,py` is the pre-step position, `nx,ny` the candidate.
+function resolveStep(px, py, nx, ny, selfT, selfI, includeBall) {
+  const obstacles = [];
+  for (let tt = 0; tt < 2; tt++) {
+    for (let j = 0; j < teams[tt].players.length; j++) {
+      if (tt === selfT && j === selfI) continue;
+      const o = teams[tt].players[j];
+      obstacles.push([o.x, o.y, PLAYER_SEP]);
+    }
+  }
+  if (includeBall) obstacles.push([state.ball.x, state.ball.y, PLAYER_R + BALL_R + 4]);
+  for (let iter = 0; iter < 3; iter++) {
+    for (const [ox, oy, minD] of obstacles) {
+      const nd = Math.hypot(nx - ox, ny - oy);
+      if (nd >= minD) continue;
+      const pdx = px - ox, pdy = py - oy;
+      const pd = Math.hypot(pdx, pdy);
+      if (nd >= pd - 0.5) continue; // escaping / orbiting: allow
+      let ux, uy;
+      if (pd > 0.001) { ux = pdx / pd; uy = pdy / pd; }
+      else {
+        const sx0 = nx - px, sy0 = ny - py, sl = Math.hypot(sx0, sy0) || 1;
+        ux = -sx0 / sl; uy = -sy0 / sl;
+      }
+      let sx = nx - px, sy = ny - py;
+      const sn = sx * ux + sy * uy;
+      if (sn < 0) { sx -= sn * ux; sy -= sn * uy; nx = px + sx; ny = py + sy; }
+      const nd2 = Math.hypot(nx - ox, ny - oy);
+      if (nd2 < minD && nd2 > 0.001 && pd >= minD) {
+        nx = ox + (nx - ox) / nd2 * minD;
+        ny = oy + (ny - oy) / nd2 * minD;
+      }
+    }
+  }
+  return [nx, ny];
+}
+
 function inGoalLane(x, y) {
   const top = H / 2 - GOAL_HALF - GOAL_LANE_PAD;
   const bot = H / 2 + GOAL_HALF + GOAL_LANE_PAD;
@@ -781,9 +824,9 @@ function applySetupMovement(dt) {
         if (t === 0) nx = Math.min(nx, W / 2); else nx = Math.max(nx, W / 2);
         if (inGoalLane(nx, ny)) { warnGoalLane(); continue; }
       }
-      const ox = p.x, oy = p.y;
-      p.x = nx; p.y = ny;
-      if (overlapsAny(t, i, false)) { p.x = ox; p.y = oy; }
+      [nx, ny] = resolveStep(p.x, p.y, nx, ny, t, i, false);
+      p.x = clamp(nx, PLAYER_R, W - PLAYER_R);
+      p.y = clamp(ny, PLAYER_R, H - PLAYER_R);
     }
   }
 }
@@ -800,9 +843,9 @@ function applyFreeMovement(dt, team) {
     nx = clamp(nx, PLAYER_R, W - PLAYER_R);
     ny = clamp(ny, PLAYER_R, H - PLAYER_R);
     if (inGoalLane(nx, ny)) { warnGoalLane(); continue; }
-    const ox = p.x, oy = p.y;
-    p.x = nx; p.y = ny;
-    if (overlapsAny(team, i, false)) { p.x = ox; p.y = oy; }
+    [nx, ny] = resolveStep(p.x, p.y, nx, ny, team, i, false);
+    p.x = clamp(nx, PLAYER_R, W - PLAYER_R);
+    p.y = clamp(ny, PLAYER_R, H - PLAYER_R);
   }
 }
 
@@ -827,9 +870,9 @@ function applyTurnMovement(dt) {
     }
     nx = clamp(nx, PLAYER_R, W - PLAYER_R);
     ny = clamp(ny, PLAYER_R, H - PLAYER_R);
-    const ox = p.x, oy = p.y;
-    p.x = nx; p.y = ny;
-    if (overlapsAny(t, i, true)) { p.x = ox; p.y = oy; }
+    [nx, ny] = resolveStep(p.x, p.y, nx, ny, t, i, true);
+    p.x = clamp(nx, PLAYER_R, W - PLAYER_R);
+    p.y = clamp(ny, PLAYER_R, H - PLAYER_R);
   }
 }
 
@@ -982,6 +1025,20 @@ function handleRemote(team, slot, msg) {
     }
     case 'select': {
       const selTeam = effectiveTeam(team);
+      // 2v2 selection lock (turn phase, both teammate controllers human):
+      // first tap holds the player for that slot; partner tapping it is blocked.
+      if (state.phase === 'turn' && !state.freeMatch && selTeam === state.currentTeam && maxPerTeam() > 1) {
+        const partnerSlot = effSlot === 0 ? 1 : 0;
+        const bothHuman = !!remoteSlots[selTeam][effSlot] && !!remoteSlots[selTeam][partnerSlot];
+        if (bothHuman) {
+          const pn = clamp(Math.floor(msg.n) || 0, 0, 4);
+          if (state.selectedBySlot[selTeam][partnerSlot] === pn &&
+              state.selectedBySlot[selTeam][effSlot] !== pn) {
+            message('Player ' + (pn + 1) + ' is held by your teammate — pick another');
+            break;
+          }
+        }
+      }
       const start = state.moveStarts[selTeam][effSlot];
       if (state.phase === 'turn' && selTeam === state.currentTeam && start && state.selectedBySlot[selTeam][effSlot] != null) {
         const curIdx = state.selectedBySlot[selTeam][effSlot];
@@ -1302,6 +1359,8 @@ function remoteStatus(team, slot) {
     kickoffMs: (state.phase === 'kickoff' && state.kickoffDeadline > 0) ? Math.max(0, state.kickoffDeadline - Date.now()) : 0,
     kickoffTotal: settings.kickoffTime * 1000,
     userName: slotNames[team][effSlot] || null,
+    users: usersSnapshot(),
+    selectedSlots: state.selectedBySlot.map(slots => slots.slice(0, maxPerTeam())),
     waiting: state.phase === 'setup' && !allTeamsConnected(),
     slot: effSlot,
     maxPerTeam: maxPerTeam(),
@@ -1507,7 +1566,7 @@ function botKey(t, s) { return t + '-' + s; }
 function botRt(t, s) {
   const k = botKey(t, s);
   if (!botRuntime[k]) {
-    botRuntime[k] = { stage: 'idle', nextAt: 0, thinkFor: -1, player: -1, target: null, targets: {}, sig: '', readySig: '', lastPhase: '', lastX: 0, lastY: 0, stallSince: 0, moveDeadline: 0, nextJoyAt: 0, aimAt: 0 };
+    botRuntime[k] = { stage: 'idle', nextAt: 0, thinkFor: -1, player: -1, target: null, targets: {}, sig: '', readySig: '', lastPhase: '', lastX: 0, lastY: 0, stallSince: 0, moveDeadline: 0, nextJoyAt: 0, aimAt: 0, moveStartX: 0, moveStartY: 0, failedThisTurn: {} };
   }
   return botRuntime[k];
 }
@@ -1812,6 +1871,7 @@ function chooseMove(team, slot) {
     if (state.movedPlayers.includes(i)) return;
     const owner = state.moveOwners[i];
     if (owner != null && owner !== slot) return;
+    if ((botRt(team, slot).failedThisTurn || {})[i]) return; // failed to budge this turn — try someone else
     let desired;
     if (state.isKickoff) {
       desired = { x: ball.x + (team === 0 ? -41 : 41), y: ball.y };
@@ -1852,11 +1912,20 @@ function startBotMove(t, s, rt, mv, now) {
   rt.player = mv.idx;
   rt.target = mv.target;
   rt.lastX = teams[t].players[mv.idx].x; rt.lastY = teams[t].players[mv.idx].y;
+  rt.moveStartX = rt.lastX; rt.moveStartY = rt.lastY;
   rt.stallSince = 0;
   rt.moveDeadline = now + 2600;
   rt.nextJoyAt = 0;
 }
 function finishBotMove(t, s, rt, nextDelay) {
+  // if the drag made ~no progress it will revert without consuming the move;
+  // remember the failure this turn so chooseMove picks a different player
+  if (rt.player >= 0 && rt.target) {
+    const p = teams[t].players[rt.player];
+    if (p && Math.hypot(p.x - rt.moveStartX, p.y - rt.moveStartY) < 4) {
+      rt.failedThisTurn[rt.player] = (rt.failedThisTurn[rt.player] || 0) + 1;
+    }
+  }
   botSend(t, s, { type: 'joyRelease' });
   rt.stage = 'idle'; rt.player = -1; rt.target = null;
   rt.nextAt = Date.now() + nextDelay;
@@ -1932,7 +2001,7 @@ function botTurnTick(t, s, rt, now) {
   const eligible = state.freeMatch || state.activeSlot === s;
   if (!eligible) { rt.stage = 'idle'; rt.player = -1; return; }
   if (rt.stage === 'idle') {
-    if (rt.thinkFor !== state.turnSerial) { rt.thinkFor = state.turnSerial; rt.nextAt = now + botThinkDelay(diff); }
+    if (rt.thinkFor !== state.turnSerial) { rt.thinkFor = state.turnSerial; rt.failedThisTurn = {}; rt.nextAt = now + botThinkDelay(diff); }
     if (now < rt.nextAt) return;
     botDecide(t, s, rt, now);
     return;

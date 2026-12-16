@@ -744,7 +744,7 @@ function drawBall() {
   ctx.restore();
 }
 
-function drawPlayer(p, color, dark, idx, isSelected) {
+function drawPlayer(p, color, dark, idx, holderSlots) {
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(p.wobble);
@@ -765,11 +765,15 @@ function drawPlayer(p, color, dark, idx, isSelected) {
   ctx.font = 'bold 14px system-ui, sans-serif';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(String(idx + 1), 0, 1);
-  if (isSelected) {
-    ctx.strokeStyle = '#f4c430';
-    ctx.lineWidth = 4;
-    roundRect(-PLAYER_W / 2 - 4, -PLAYER_H / 2 - 4, PLAYER_W + 8, PLAYER_H + 8, 8);
-    ctx.stroke();
+  if (holderSlots && holderSlots.length) {
+    // per-slot rings: slot 1 gold, slot 2 violet (outer second ring if both hold this player)
+    holderSlots.forEach((sl, k) => {
+      const off = 4 + k * 5;
+      ctx.strokeStyle = sl === 0 ? '#f4c430' : '#b78bff';
+      ctx.lineWidth = 4;
+      roundRect(-PLAYER_W / 2 - off, -PLAYER_H / 2 - off, PLAYER_W + off * 2, PLAYER_H + off * 2, 8);
+      ctx.stroke();
+    });
   }
   ctx.restore();
   if (p.name) {
@@ -786,11 +790,32 @@ function drawPlayers() {
   for (let t = 0; t < 2; t++) {
     for (let i = 0; i < latest.players[t].length; i++) {
       const selList = (latest.selectedSlots && latest.selectedSlots[t]) || [latest.selected[t]];
-      let sel = false;
-      if (latest.phase === 'setup' || latest.phase === 'halftime' || latest.phase === 'kickoff') sel = selList.includes(i);
-      else if (latest.phase === 'paused' && latest.pausedBy === t) sel = selList.includes(i);
-      else if (latest.phase === 'turn') sel = (t === latest.currentTeam && selList.includes(i));
-      drawPlayer(latest.players[t][i], TEAMS[t].color, TEAMS[t].dark, i, sel);
+      let holderSlots = [];
+      if (latest.phase === 'setup' || latest.phase === 'halftime' || latest.phase === 'kickoff') holderSlots = [0, 1].filter(sl => selList[sl] === i);
+      else if (latest.phase === 'paused' && latest.pausedBy === t) holderSlots = [0, 1].filter(sl => selList[sl] === i);
+      else if (latest.phase === 'turn' && t === latest.currentTeam) holderSlots = [0, 1].filter(sl => selList[sl] === i);
+      drawPlayer(latest.players[t][i], TEAMS[t].color, TEAMS[t].dark, i, holderSlots);
+    }
+  }
+  // active-slot tag: whose move is live, in their slot color
+  if (latest.phase === 'turn' && latest.currentTeam != null && latest.activeSlot != null) {
+    const t = latest.currentTeam, asl = latest.activeSlot;
+    const idx = (latest.selectedSlots && latest.selectedSlots[t]) ? latest.selectedSlots[t][asl] : null;
+    if (idx != null && latest.players[t] && latest.players[t][idx]) {
+      const p = latest.players[t][idx];
+      const uname = (latest.users && latest.users[t] && latest.users[t][asl] && latest.users[t][asl].name) || ('P' + (asl + 1));
+      const label = uname + ' · P' + (asl + 1);
+      ctx.font = '800 13px system-ui, sans-serif';
+      const tw = ctx.measureText(label).width + 14;
+      const tx = Math.max(tw / 2 + 2, Math.min(W - tw / 2 - 2, p.x));
+      const ty = Math.max(16, p.y - PLAYER_H / 2 - 34);
+      ctx.fillStyle = asl === 0 ? '#f4c430' : '#b78bff';
+      roundRect(tx - tw / 2, ty - 11, tw, 22, 7);
+      ctx.fill();
+      ctx.fillStyle = '#2b2118';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, tx, ty + 1);
     }
   }
 }

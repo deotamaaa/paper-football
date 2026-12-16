@@ -9,6 +9,10 @@ const elTurn = document.getElementById('turn');
 const elTimer = document.getElementById('timer');
 const elTimerBar = document.getElementById('timerBar');
 const elMsg = document.getElementById('msg');
+const elSlotChip = document.getElementById('slotChip');
+const btnSquad = document.getElementById('btnSquad');
+const waitOverlay = document.getElementById('waitOverlay');
+const waitText = document.getElementById('waitText');
 const nameInput = document.getElementById('nameInput');
 const nameInputLand = document.getElementById('nameInputLand');
 const userNameInput = document.getElementById('userNameInput');
@@ -58,6 +62,8 @@ function syncNameInputs(name) {
   });
 }
 let curSelected = 0;
+let prevMySlotTurn = false;
+let msgFlashTimer = null;
 let ws;
 
 function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -66,7 +72,7 @@ function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj))
 const mq = window.matchMedia('(orientation: landscape)');
 
 // reserved zones in landscape (must match remote.html CSS)
-const HUD_H = 54;      // top strip height
+const HUD_H = 68;      // two-tier top strip height
 const BOT_H = 60;      // bottom action band height
 const JOY_COL = 138;   // side column width for each joystick
 
@@ -148,6 +154,19 @@ function connect() {
 connect();
 
 // ---------------- player list (right side, during match) ----------------
+// hidden by default; the Squad pill toggles it (choice remembered per device)
+let squadOpen = false;
+try { squadOpen = localStorage.getItem('pf.squadOpen') === '1'; } catch {}
+function applySquad() {
+  document.body.classList.toggle('squad-open', squadOpen);
+  if (btnSquad) btnSquad.classList.toggle('open', squadOpen);
+}
+if (btnSquad) btnSquad.addEventListener('click', () => {
+  squadOpen = !squadOpen;
+  try { localStorage.setItem('pf.squadOpen', squadOpen ? '1' : '0'); } catch {}
+  applySquad();
+});
+applySquad();
 let lastListSig = '';
 function escHtml(v) {
   return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -159,8 +178,7 @@ function starStr(st) {
 }
 function renderPlayerList(s) {
   if (!playerListEl || !playerListBody) return;
-  if (s.phase === 'setup') { playerListEl.style.display = 'none'; lastListSig = ''; return; }
-  playerListEl.style.display = 'block';
+  if (s.phase === 'setup') { lastListSig = ''; return; } // visibility via body.squad-open / .in-setup
   const sig = JSON.stringify([s.names[team], s.teamColors && s.teamColors[team], s.users && s.users[team],
     s.selectedSlots && s.selectedSlots[team], s.players[team].map(p => [p.name, p.stats])]);
   if (sig === lastListSig) return;
@@ -245,10 +263,38 @@ function drawMirror(s) {
       mctx.fillStyle = '#ffffff';
       mctx.fillText(label, p.x, p.y + 1);
       if (sel) {
-        mctx.strokeStyle = '#f4c430';
-        mctx.lineWidth = 3.5;
-        mctx.strokeRect(p.x - wp / 2 - 3, p.y - hp / 2 - 3, wp + 6, hp + 6);
+        // per-slot rings: slot 1 gold, slot 2 violet (double ring if both hold this player)
+        const holderSlots = [0, 1].filter(sl => selList[sl] === i);
+        holderSlots.forEach((sl, k) => {
+          const off = 3 + k * 4;
+          mctx.strokeStyle = sl === 0 ? '#f4c430' : '#b78bff';
+          mctx.lineWidth = 3.5;
+          mctx.strokeRect(p.x - wp / 2 - off, p.y - hp / 2 - off, wp + off * 2, hp + off * 2);
+        });
       }
+    }
+  }
+
+  // active-slot tag: whose move is live, in their slot color
+  if (s.phase === 'turn' && s.currentTeam != null && s.activeSlot != null) {
+    const at = s.currentTeam, asl = s.activeSlot;
+    const aidx = s.selectedSlots && s.selectedSlots[at] ? s.selectedSlots[at][asl] : null;
+    if (aidx != null && s.players[at] && s.players[at][aidx]) {
+      const p = s.players[at][aidx];
+      const uname = (s.users && s.users[at] && s.users[at][asl] && s.users[at][asl].name) || ('P' + (asl + 1));
+      const label = uname + ' · P' + (asl + 1);
+      mctx.font = '800 17px system-ui, sans-serif';
+      const tw2 = mctx.measureText(label).width + 18;
+      const tx = Math.max(tw2 / 2 + 2, Math.min(MW - tw2 / 2 - 2, p.x));
+      const ty = Math.max(18, p.y - 44);
+      mctx.fillStyle = asl === 0 ? '#f4c430' : '#b78bff';
+      mctx.beginPath();
+      if (mctx.roundRect) mctx.roundRect(tx - tw2 / 2, ty - 13, tw2, 26, 7);
+      else mctx.rect(tx - tw2 / 2, ty - 13, tw2, 26);
+      mctx.fill();
+      mctx.fillStyle = '#2b2118';
+      mctx.fillText(label, tx, ty + 1);
+      mctx.font = '700 19px system-ui, sans-serif';
     }
   }
 
@@ -305,6 +351,13 @@ function onStatus(s) {
   const inPause = s.paused;                       // this team is pausing
   const inHalftime = s.phase === 'halftime';
   const inKickoff = s.phase === 'kickoff';
+  document.body.classList.toggle('in-setup', inSetup);
+  const mySlotNow = (s.slot != null ? s.slot : mySlot);
+  const partnerSlot = mySlotNow === 0 ? 1 : 0;
+  const partnerUser = (s.users && s.users[team] && s.users[team][partnerSlot]) || null;
+  const partnerName = (partnerUser && partnerUser.name) || ('P' + (partnerSlot + 1));
+  const canMoveMine = s.canMove !== false;
+  const mySlotTurn = inTurn && canMoveMine;
 
   if (s.selected != null) curSelected = s.selected;
 
@@ -338,9 +391,9 @@ function onStatus(s) {
     if (s.freeMatch) {
       turnText = `FREE MATCH · ${s.names[s.currentTeam]}'s turn · ${s.movesLeft} move${s.movesLeft === 1 ? '' : 's'}`;
     } else {
-      turnText = (s.yourTurn ? 'YOUR TURN' : `${otherName}'s turn`);
-      if (s.yourTurn && s.canMove === false) turnText += ' · wait teammate';
-      else if (s.yourTurn) turnText += ` · ${s.movesLeft} move${s.movesLeft === 1 ? '' : 's'}`;
+      if (!s.yourTurn) turnText = `${otherName}'s turn`;
+      else if (canMoveMine) turnText = `YOUR TURN · ${s.movesLeft} move${s.movesLeft === 1 ? '' : 's'}`;
+      else turnText = `${partnerName}'s move — WAIT`;
       rem = s.turnMs; total = s.turnTotal; showTimer = true;
     }
   } else if (s.phase === 'paused') {
@@ -365,6 +418,15 @@ function onStatus(s) {
   }
   elTurn.textContent = turnText;
 
+  // 2v2 slot chip: YOU (gold) vs PARTNER · name (violet)
+  if (elSlotChip) {
+    const showChip = s.maxPerTeam > 1 && inTurn;
+    elSlotChip.classList.toggle('show', showChip);
+    elSlotChip.classList.toggle('you', showChip && canMoveMine);
+    elSlotChip.classList.toggle('partner', showChip && !canMoveMine);
+    elSlotChip.textContent = !showChip ? '' : (canMoveMine ? `YOU · P${mySlotNow + 1}` : `PARTNER · ${partnerName}`);
+  }
+
   if (s.timersEnabled === false) showTimer = false;
   if (showTimer) {
     elTimer.textContent = Math.ceil(rem / 1000) + 's';
@@ -374,10 +436,13 @@ function onStatus(s) {
     elTimerBar.style.width = '0%';
   }
 
-  document.body.classList.toggle('yourturn', inTurn);
+  document.body.classList.toggle('yourturn', mySlotTurn);
 
+  const partnerSel = (s.selectedSlots && s.selectedSlots[team] && s.selectedSlots[team].length > 1)
+    ? s.selectedSlots[team][partnerSlot] : null;
   pbtns.forEach(b => {
     b.classList.toggle('sel', +b.dataset.n === s.selected);
+    b.classList.toggle('lockedPartner', partnerSel != null && +b.dataset.n === partnerSel && +b.dataset.n !== s.selected);
     b.disabled = !(inTurn || inSetup || inPause || inHalftime || inKickoff);
   });
 
@@ -411,6 +476,14 @@ function onStatus(s) {
   [btnLand, btnLob].forEach(b => { if (b) b.classList.toggle('disabled', !shootActive); });
   if (joyCam) joyCam.classList.toggle('disabled', s.canRotateCam === false);
 
+  // WAIT overlay whenever I can't move in the turn phase (partner slot or opponent)
+  const waiting = s.phase === 'turn' && !s.freeMatch && !canMoveMine;
+  if (waitOverlay) waitOverlay.classList.toggle('show', waiting);
+  if (waitText) waitText.textContent = (waiting && s.yourTurn) ? `WAIT · ${partnerName.toUpperCase()}` : 'WAIT';
+  // double-pulse buzz when the turn reaches my slot
+  if (mySlotTurn && !prevMySlotTurn && navigator.vibrate) { try { navigator.vibrate([60, 40, 60]); } catch {} }
+  prevMySlotTurn = mySlotTurn;
+
   // per-player naming (setup only)
   const showNaming = inSetup;
   if (playerNameWrap.classList.contains('naming') !== showNaming) {
@@ -424,7 +497,13 @@ function onStatus(s) {
     if (document.activeElement !== playerNameInput) playerNameInput.value = curName;
   }
 
-  elMsg.textContent = s.message || '';
+  const newMsg = s.message || '';
+  if (elMsg.textContent !== newMsg) {
+    elMsg.textContent = newMsg;
+    elMsg.classList.toggle('show', !!newMsg);
+    clearTimeout(msgFlashTimer);
+    if (newMsg) msgFlashTimer = setTimeout(() => elMsg.classList.remove('show'), 2600);
+  }
 }
 
 // ---- team colour (own team only; server enforces this) ----
